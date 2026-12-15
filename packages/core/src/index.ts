@@ -1,12 +1,13 @@
+import {beginEquipmentTick,collectEquipment,explodeFrag,immobilized,newArsenal,steer,updateMines,useEquipment,type Arsenal,type Equipment,type Projectile} from './weapons.ts';
 export type V = {x:number;y:number};
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Spawn = V & {angle:number};
 export type MapData = {width:number;height:number;cell:number;walls:Rect[];spawns:[Spawn,Spawn]};
 export type Input = {throttle:number;turn:number;fire:boolean};
-export type Tank = Spawn & {id:number;alive:boolean;triggerReleased:boolean};
-export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean};
-export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round';x?:number;y?:number;player?:number};
-export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;settleAt:number|null;score:[number,number]};
+export type Tank = Spawn & {id:number;alive:boolean;triggerReleased:boolean;equipment:Equipment|null};
+export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean;kind?:Projectile;spawned?:number};
+export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round'|'pickup'|'blast';x?:number;y?:number;player?:number};
+export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;settleAt:number|null;arsenal:Arsenal;score:[number,number]};
 export const HZ = 60, DT = 1/HZ;
 // Classic Flash v4.03 uses a 25 fps root timeline and expresses linear speeds
 // relative to a 50-unit cell. Convert once to the current 76-unit play grid.
@@ -34,10 +35,10 @@ export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:n
 }
 export const DEMO=makeMap(8,6,[[2,0,2],[4,1,2],[6,0,2],[1,3,2],[3,4,2],[5,4,2],[7,3,2]],[[2,2,1],[5,2,1],[1,3,2],[5,3,2],[3,4,1]], [{x:38,y:38,angle:0},{x:570,y:418,angle:Math.PI}]);
 export function newGame(map=DEMO,score:[number,number]=[0,0]):Game{
-  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true})),balls:[],events:[],result:null,settleAt:null,score:[...score]};
+  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true,equipment:null})),balls:[],events:[],result:null,settleAt:null,arsenal:newArsenal((map as {seed?:number}).seed),score:[...score]};
 }
 type Hit={t:number;n:V};
-function circleTime(p:V,d:V,c:V,r:number){
+export function circleTime(p:V,d:V,c:V,r:number){
   const k={x:p.x-c.x,y:p.y-c.y}, a=dot(d,d), b=dot(k,d), cc=dot(k,k)-r*r;
   if(a<EPS*EPS)return null;
   if(cc<=0)return 0;
@@ -68,7 +69,7 @@ export function wallHit(p:V,d:V,r:number,wall:Rect):Hit|null {
   }
   return best;
 }
-function firstWall(p:V,d:V,r:number,walls:Rect[]):Hit|null{
+export function firstWall(p:V,d:V,r:number,walls:Rect[]):Hit|null{
   let first=Infinity,nx=0,ny=0;
   for(const wall of walls){
     const h=wallHit(p,d,r,wall); if(!h)continue;
@@ -79,7 +80,7 @@ function firstWall(p:V,d:V,r:number,walls:Rect[]):Hit|null{
   const len=Math.hypot(nx,ny);
   return len>EPS?{t:first,n:{x:nx/len,y:ny/len}}:null;
 }
-const advance=(p:V,d:V,t:number)=>{p.x+=d.x*t;p.y+=d.y*t;};
+export const advance=(p:V,d:V,t:number)=>{p.x+=d.x*t;p.y+=d.y*t;};
 export function movedTank(p:V,d:V,walls:Rect[],other?:V):V{
   const pos={...p};
   // Sustained contact also drags when motion is parallel to the wall.
@@ -127,6 +128,7 @@ export function fly(ball:Ball,map:MapData,targets:Tank[],events:GameEvent[]):num
     }
     if(!wall){advance(ball,d,1);break;}
     advance(ball,d,wall.t);
+    if(ball.kind==='shard')return 'expire';
     events.push({kind:'bounce',x:ball.x,y:ball.y});
     advance(ball,wall.n,PAD);
     const s=2*(ball.vx*wall.n.x+ball.vy*wall.n.y);
@@ -139,31 +141,29 @@ export function tick(g:Game,inputs:readonly Input[]){
   g.events=[];
   if(g.result!==null)return;
   g.tick++;
+  beginEquipmentTick(g);
   // Alternate precedence for tank contact, while hits resolve from the same post-motion state.
   for(const i of (g.tick%2?[0,1]:[1,0])){
     const p=g.tanks[i], cmd=inputs[i]??idle;
-    if(!p.alive)continue;
+    if(!p.alive||immobilized(g,p))continue;
     p.angle=(p.angle+clamp(cmd.turn,-1,1)*CFG.turn*DT)%(Math.PI*2);
     const thrust=clamp(cmd.throttle,-1,1), len=thrust*(thrust>=0?CFG.speed:CFG.reverse)*DT;
     const moved=movedTank(p,{x:Math.cos(p.angle)*len,y:Math.sin(p.angle)*len},g.map.walls,g.tanks[1-i].alive?g.tanks[1-i]:undefined);
     p.x=moved.x;p.y=moved.y;
   }
-  for(const p of g.tanks){
-    if(!p.alive)continue;
-    const held=!!inputs[p.id]?.fire;
-    if(!held){p.triggerReleased=true;continue;}
-    if(!p.triggerReleased||g.balls.filter(b=>b.owner===p.id).length>=CFG.maxShots)continue;
-    p.triggerReleased=false;
-    const face={x:Math.cos(p.angle),y:Math.sin(p.angle)};
-    const muzzle={x:face.x*CFG.muzzle,y:face.y*CFG.muzzle};
-    const blocked=firstWall(p,muzzle,CFG.ballRadius,g.map.walls);
-    const dist=blocked?Math.max(0,blocked.t-2*PAD/CFG.muzzle):1;
-    const x=p.x+muzzle.x*dist,y=p.y+muzzle.y*dist;
-    g.balls.push({x,y,vx:CFG.shotSpeed*face.x,vy:CFG.shotSpeed*face.y,owner:p.id,life:CFG.shotTicks,armed:false});
-    g.events.push({kind:'fire',x,y,player:p.id});
-  }
+  collectEquipment(g);
+  updateMines(g);
   const killed=new Set<number>();
-  g.balls=g.balls.filter(b=>{const hit=fly(b,g.map,g.tanks,g.events);if(typeof hit==='number')killed.add(hit);return hit===null;});
+  for(const p of g.tanks)if(p.alive)useEquipment(g,p,inputs[p.id]??idle,killed);
+  const detonated:Ball[]=[];
+  g.balls=g.balls.filter(b=>{
+    steer(g,b,inputs);
+    const hit=fly(b,g.map,g.tanks,g.events);
+    if(typeof hit==='number')killed.add(hit);
+    if(hit!==null&&b.kind==='frag')detonated.push(b);
+    return hit===null;
+  });
+  for(const b of detonated)explodeFrag(g,b);
   for(const i of killed)g.tanks[i].alive=false;
   const alive=g.tanks.filter(p=>p.alive);
   if(alive.length===1&&g.settleAt===null)g.settleAt=g.tick+CFG.lastStandTicks;

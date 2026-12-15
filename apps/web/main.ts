@@ -1,3 +1,4 @@
+import {WEAPONS,weaponStatus} from '../../packages/core/src/weapons';
 import Phaser from 'phaser';
 import {newGame,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
 import {RoomLink,type HostMessage} from './room';
@@ -37,8 +38,15 @@ const ui=()=>{
   $('#round-code').textContent='ROUND '+String(round).padStart(2,'0');
   updateMatchState(); $('#round-title').textContent=r===null?'':f;
   $('#round-overlay').hidden=remoteWaiting||r===null;
+  refreshWeapons();
   $('#next-round').textContent=mySeat!==null?'准备新回合 '+rematch+'/2':'再来一局 · R';
 };
+function refreshWeapons(){
+  for(const p of gameState.tanks){
+    const node=$('#weapon'+p.id), label=p.alive?weaponStatus(gameState,p):'已出局';
+    if(node.textContent!==label)node.textContent=label;
+  }
+}
 function controls(){
   for(let i=0;i<2;i++) for(let j=0;j<5;j++){
     const b=$<HTMLButtonElement>('#key-'+i+'-'+j);
@@ -172,7 +180,7 @@ function sfx(e:GameEvent){
 }
 function effect(e:GameEvent){
   sfx(e);
-  if((e.kind==='hit'||e.kind==='bounce')&&e.x!==undefined&&e.y!==undefined)marks.push({x:e.x,y:e.y,kind:e.kind,frames:24});
+  if((e.kind==='hit'||e.kind==='bounce'||e.kind==='pickup'||e.kind==='blast')&&e.x!==undefined&&e.y!==undefined)marks.push({x:e.x,y:e.y,kind:e.kind,frames:24});
 }
 class Arena extends Phaser.Scene{
   private art!:Phaser.GameObjects.Graphics;
@@ -192,6 +200,31 @@ class Arena extends Phaser.Scene{
       if(r.w>r.h)a.fillStyle(0x737464).fillRect(r.x,r.y,r.w,1.5);
       else a.fillStyle(0x737464).fillRect(r.x,r.y,1.5,r.h);
     }
+    for(const crate of g.arsenal.crates){
+      const {x,y}=crate, ink=WEAPONS[crate.kind].color;
+      a.fillStyle(0x554c38,.24).fillRoundedRect(x-12,y-9,24,23,4);
+      a.fillStyle(0xf5dd9f).fillRoundedRect(x-12,y-12,24,24,4);
+      a.lineStyle(2,ink).strokeRoundedRect(x-12,y-12,24,24,4);
+      switch(crate.kind){
+        case 'laser': a.lineStyle(2,ink).lineBetween(x-7,y+6,x-1,y-5).lineBetween(x-1,y-5,x+3,y+2).lineBetween(x+3,y+2,x+8,y-7);break;
+        case 'frag': for(let i=0;i<6;i++)a.lineStyle(2,ink).lineBetween(x,y,x+7*Math.cos(i*Math.PI/3),y+7*Math.sin(i*Math.PI/3));break;
+        case 'gatling': for(const j of [-4,0,4])a.lineStyle(2,ink).lineBetween(x-7,y+j,x+7,y+j);break;
+        case 'homing':a.lineStyle(2,ink).strokeCircle(x,y,7);a.fillStyle(ink).fillCircle(x,y,2.5);break;
+        case 'deathRay':a.lineStyle(3,ink).lineBetween(x-7,y,x+7,y).lineBetween(x+2,y-4,x+7,y).lineBetween(x+2,y+4,x+7,y);break;
+        case 'mine':a.fillStyle(ink).fillCircle(x,y,5);a.lineStyle(1,ink).strokeCircle(x,y,8);break;
+        case 'remote':a.lineStyle(2,ink).lineBetween(x-6,y+5,x+2,y-5).lineBetween(x+2,y-5,x+7,y+3);a.fillStyle(ink).fillCircle(x+6,y-7,2);break;
+      }
+    }
+    for(const m of g.arsenal.mines){
+      a.fillStyle(0x34372c).fillCircle(m.x,m.y,6);
+      a.lineStyle(1,0x697a47).strokeCircle(m.x,m.y,8);
+      if(g.tick%22<13)a.fillStyle(m.blastAt===null?(m.armed?0x88a94e:0x8e7650):0xe95937).fillCircle(m.x,m.y,2.5);
+    }
+    for(const beam of g.arsenal.beams){
+      const opacity=Math.min(1,(beam.until-g.tick)/13);
+      a.lineStyle(8,beam.color,.20*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+      a.lineStyle(3,beam.color,.9*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+    }
     for(const p of g.tanks){
       if(!p.alive)continue;
       a.fillStyle(0x594d35,.24).fillCircle(p.x+1.1,p.y+3,17);
@@ -208,18 +241,26 @@ class Arena extends Phaser.Scene{
       rect(11,0,22,7,0x273029);rect(12,-.65,18,3.8,colors[p.id]);
       a.fillStyle(0x2d342a).fillCircle(p.x-.6,p.y,7.1);
       a.fillStyle(colors[p.id]).fillCircle(p.x-.8,p.y-.6,5);
+      if(p.equipment)a.lineStyle(1.5,WEAPONS[p.equipment.kind].color,.8).strokeCircle(p.x,p.y,20);
+      if(p.equipment?.kind==='deathRay'&&p.equipment.chargeAt!==null)
+        a.lineStyle(2,WEAPONS.deathRay.color,.65).lineBetween(p.x,p.y,p.x+36*Math.cos(p.angle),p.y+36*Math.sin(p.angle));
       if(debug)a.lineStyle(1,shades[p.id],1).strokeCircle(p.x,p.y,CFG.radius);
     }
     for(const b of g.balls){
       a.fillStyle(colors[b.owner],.44).fillCircle(b.x,b.y,5.6);
-      a.fillStyle(0x322c22).fillCircle(b.x,b.y,CFG.ballRadius);
+      const kind=b.kind, ink=kind&&kind!=='shard'?WEAPONS[kind].color:0x322c22;
+      a.fillStyle(ink).fillCircle(b.x,b.y,kind==='shard'?2.5:CFG.ballRadius);
+      if(kind==='remote'||kind==='homing'){
+        const v=Math.hypot(b.vx,b.vy);
+        a.lineStyle(2,ink,.8).lineBetween(b.x,b.y,b.x-10*b.vx/v,b.y-10*b.vy/v);
+      }
       if(debug)a.lineStyle(1,shades[b.owner],.85).lineBetween(b.x,b.y,b.x+b.vx*.03,b.y+b.vy*.03);
     }
     for(const m of marks){
       const age=24-m.frames;
       if(m.kind==='bounce'&&!debug){
         if(age<10)a.lineStyle(1,0xab502d,.5*(1-age/10)).strokeCircle(m.x,m.y,3+age*.7);
-      }else a.lineStyle(2,m.kind==='hit'?0xad4426:0x2f7354,Math.min(.85,m.frames/17)).strokeCircle(m.x,m.y,4+age*.65);
+      }else a.lineStyle(2,m.kind==='hit'||m.kind==='blast'?0xad4426:0x2f7354,Math.min(.85,m.frames/17)).strokeCircle(m.x,m.y,4+age*.65);
     }
   }
   update(_t:number,delta:number){
@@ -230,6 +271,7 @@ class Arena extends Phaser.Scene{
         tick(gameState,[read(0),read(1)]);
         for(const e of gameState.events){effect(e);if(e.kind==='round')ui();}
         if(gameState.settleAt!==null)updateMatchState();
+        refreshWeapons();
       }
     });
     sendLocalInput(performance.now());

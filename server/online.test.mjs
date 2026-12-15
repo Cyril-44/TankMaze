@@ -79,6 +79,11 @@ test('two real sockets: invite, capacity, authority, input expiry, 10 scored rou
    await a.wait(is('waiting'));
    c.send({type:'join',code:aa.code});assert.equal((await c.wait(is('joined'))).seat,1);
    const resumed=await a.wait(state(11));assert.equal(resumed.game.result,null);
+   for(let i=0;i<15;i++){advance(90);await new Promise(r=>setTimeout(r,4));}
+   const hasCrate=m=>state(11)(m)&&m.game.arsenal.crates.length>0;
+   const [crateA,crateC]=await Promise.all([a.wait(hasCrate),c.wait(hasCrate)]);
+   assert.deepEqual(crateA.game.arsenal.crates,crateC.game.arsenal.crates);
+   assert.ok(crateA.game.tick>=840&&crateA.game.tick<=1323);
    await Promise.all([a.close(),c.close()]);
    await pause();
    const d=client(base);await d.open;d.send({type:'join',code:aa.code});
