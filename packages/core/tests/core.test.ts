@@ -110,3 +110,16 @@ test('normal shot lifetime is exactly ten seconds before the next update drops i
  for(let i=0;i<CFG.shotTicks;i++)assert.equal(fly(b,box,[],[]),null);
  assert.equal(fly(b,box,[],[]),'expire');
 });
+test('a tank already pointed away from the shot line can dodge a shot from 48 units',()=>{
+ function scenario(projectileSpeed:number,throttle:number){
+   const g=newGame(box);
+   Object.assign(g.tanks[0],{x:35,y:135});
+   Object.assign(g.tanks[1],{x:120,y:70,angle:Math.PI/2});
+   g.balls=[ball(72,70,projectileSpeed,0)];
+   for(let i=0;i<18&&g.result===null;i++)tick(g,[idle,moves(throttle)]);
+   return g.tanks[1].alive;
+ }
+ assert.equal(scenario(370,166/CFG.speed),false,'v0.1.3 speed pair');
+ assert.equal(scenario(CFG.shotSpeed,1),true,'v0.1.4 speed pair');
+ assert.equal(scenario(CFG.shotSpeed,0),false,'standing still still gets hit');
+});
