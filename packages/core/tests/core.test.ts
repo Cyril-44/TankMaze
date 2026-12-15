@@ -43,14 +43,14 @@ test('projectile cannot hit owner until it has bounced; after ricochet it can',(
 test('firing near a wall works; lifetime and active-shot cap apply',()=>{
  const g=newGame(box);g.tanks[0].x=CFG.radius;g.tanks[0].y=88;g.tanks[0].angle=Math.PI;
  tick(g,[moves(0,0,true),idle]);assert.ok(g.events.some(e=>e.kind==='fire'));
- for(let i=0;i<6&&g.result===null;i++)tick(g,[idle,idle]);
+ for(let i=0;i<6+CFG.lastStandTicks&&g.result===null;i++)tick(g,[idle,idle]);
  assert.equal(g.result,1);
  const roam=makeMap(30,10,[],[],[{x:45,y:45,angle:0},{x:225,y:145,angle:Math.PI}]);const m=newGame(roam);
  for(let i=0;i<150;i++)tick(m,[moves(0,0,i%2===0),idle]);
  assert.equal(m.balls.length,CFG.maxShots);
  for(let i=0;i<=CFG.shotTicks;i++)tick(m,[idle,idle]);assert.equal(m.balls.length,0);
 });
-function playRound(score:[number,number]){const g=newGame(box,score);for(let k=0;k<130&&g.result===null;k++)tick(g,[moves(0,0,true),idle]);return g;}
+function playRound(score:[number,number]){const g=newGame(box,score);for(let k=0;k<130+CFG.lastStandTicks&&g.result===null;k++)tick(g,[moves(0,0,true),idle]);return g;}
 test('10 consecutive rounds finish, score once, then clear all transient state',()=>{
  let score:[number,number]=[0,0];
  for(let i=1;i<=10;i++){
@@ -140,4 +140,29 @@ test('classic firing needs release, has no timer, and caps at five active shots'
  const h=newGame(m);
  for(let i=0;i<45;i++)tick(h,[moves(0,0,true),idle]);
  assert.equal(h.balls.length,1);
+});
+function enterLastStand(){
+ const g=newGame(box,[2,3]); g.balls=[ball(208,45,1000,0)];
+ tick(g,[idle,idle]);assert.deepEqual(g.tanks.map(t=>t.alive),[true,false]);assert.equal(g.result,null);
+ assert.equal(g.settleAt,g.tick+180);assert.deepEqual(g.score,[2,3]);return g;
+}
+test('last survivor can still move and is not scored until the full three seconds elapse',()=>{
+ const g=enterLastStand(),end=g.settleAt!;const x=g.tanks[0].x;
+ tick(g,[moves(1),idle]);assert.ok(g.tanks[0].x>x);
+ while(g.tick<end-1)tick(g,[idle,idle]);
+ assert.equal(g.result,null);assert.deepEqual(g.score,[2,3]);
+ tick(g,[idle,idle]);assert.equal(g.result,0);assert.deepEqual(g.score,[3,3]);
+ tick(g,[idle,idle]);assert.deepEqual(g.score,[3,3]);
+});
+test('a projectile already in flight can kill the last survivor and make a draw',()=>{
+ const g=newGame(box,[2,3]);g.balls=[ball(208,45,1000,0),ball(115,45,-171,1,1)];
+ tick(g,[idle,idle]);assert.equal(g.result,null);assert.equal(g.balls.length,1);
+ for(let i=0;i<30&&g.result===null;i++)tick(g,[idle,idle]);
+ assert.equal(g.result,'draw');assert.deepEqual(g.score,[2,3]);
+});
+test('a hit on the grace deadline counts as draw, and bullets stop after settlement',()=>{
+ const g=enterLastStand();const end=g.settleAt!;
+ while(g.tick<end-1)tick(g,[idle,idle]);
+ g.balls=[ball(68,45,-1000,0,1)];tick(g,[idle,idle]);
+ assert.equal(g.tick,end);assert.equal(g.result,'draw');assert.equal(g.balls.length,0);assert.deepEqual(g.score,[2,3]);
 });

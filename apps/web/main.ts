@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import {newGame,tick,FixedClock,CFG,type Input,type GameEvent} from '../../packages/core/src/index';
+import {newGame,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
 import {RoomLink,type HostMessage} from './room';
 import {nextMaze} from '../../packages/core/src/maze';
 const randomSeed=()=>globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
@@ -21,11 +21,21 @@ let round=1, arenaMap=nextMaze(randomSeed());
 let gameState=newGame(arenaMap), debug=false, audio:AudioContext|null=null, muted=true;
 const clock=new FixedClock();
 const marks:{x:number;y:number;kind:string;frames:number}[]=[];
+const matchText=()=>{
+  if(remoteWaiting)return '等待队友';
+  if(gameState.result==='draw')return '平局';
+  if(gameState.result!==null)return names[gameState.result]+'获胜';
+  if(gameState.settleAt!==null)return '尚未结算 · '+Math.ceil((gameState.settleAt-gameState.tick)/HZ)+' 秒';
+  return '交战中';
+};
+function updateMatchState(){
+  const node=$('#match-state'), text=matchText(); if(node.textContent!==text)node.textContent=text;
+}
 const ui=()=>{
   gameState.score.forEach((n,i)=>$('#score'+i).textContent=String(n));
   const r=gameState.result,f=r==='draw'?'平局':r===null?'交战中':names[r]+'获胜';
   $('#round-code').textContent='ROUND '+String(round).padStart(2,'0');
-  $('#match-state').textContent=remoteWaiting?'等待队友':f; $('#round-title').textContent=r===null?'':f;
+  updateMatchState(); $('#round-title').textContent=r===null?'':f;
   $('#round-overlay').hidden=remoteWaiting||r===null;
   $('#next-round').textContent=mySeat!==null?'准备新回合 '+rematch+'/2':'再来一局 · R';
 };
@@ -37,6 +47,7 @@ function controls(){
   }
 }
 function restart(clear=false){
+  if(gameState.settleAt!==null&&!remoteWaiting)return;
   if(mySeat!==null){
     if(!remoteWaiting&&!clear){down.clear();sendLocalInput(performance.now(),true);link?.ready();}
     return;
@@ -218,6 +229,7 @@ class Arena extends Phaser.Scene{
       if(mySeat===null){
         tick(gameState,[read(0),read(1)]);
         for(const e of gameState.events){effect(e);if(e.kind==='round')ui();}
+        if(gameState.settleAt!==null)updateMatchState();
       }
     });
     sendLocalInput(performance.now());

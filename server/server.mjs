@@ -100,7 +100,7 @@ export function makeServer({html,autoTick=true,now=()=>performance.now()}={}){
         s.input={seq:m.seq,throttle:m.throttle,turn:m.turn,fire:m.fire,at};return;
       }
       case 'ready': {
-        if(!s.room?.game)return;
+        if(!s.room?.game||s.room.game.settleAt!==null)return;
         s.room.ready.add(s.seat);
         if(s.room.ready.size===2)start(s.room);
         else state(s.room);
@@ -121,13 +121,14 @@ export function makeServer({html,autoTick=true,now=()=>performance.now()}={}){
     ++ticks;
     for(const r of rooms.values()){
       if(!r.game)continue;
-      const old=r.game.result, at=now();
+      const old=r.game.result, oldSettleAt=r.game.settleAt, at=now();
       if(old===null){
         tick(r.game,r.seats.map(s=>s&&at-s.input.at<=500?s.input:idle));
         r.events.push(...r.game.events);
         if(r.game.result!==null)r.score=[...r.game.score];
       }
-      if(ticks%3===0||old!==r.game.result)state(r);
+      if(oldSettleAt===null&&r.game.settleAt!==null)r.ready.clear();
+      if(ticks%3===0||old!==r.game.result||oldSettleAt!==r.game.settleAt)state(r);
     }
   }
   let last=now(), debt=0;

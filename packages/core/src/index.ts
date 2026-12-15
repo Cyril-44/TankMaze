@@ -6,7 +6,7 @@ export type Input = {throttle:number;turn:number;fire:boolean};
 export type Tank = Spawn & {id:number;alive:boolean;triggerReleased:boolean};
 export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean};
 export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round';x?:number;y?:number;player?:number};
-export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;score:[number,number]};
+export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;settleAt:number|null;score:[number,number]};
 export const HZ = 60, DT = 1/HZ;
 // Classic Flash v4.03 uses a 25 fps root timeline and expresses linear speeds
 // relative to a 50-unit cell. Convert once to the current 76-unit play grid.
@@ -17,7 +17,7 @@ export const CFG = {
   speed:4*unitScale*REFERENCE_FPS, reverse:2.5*unitScale*REFERENCE_FPS,
   turn:10*Math.PI/180*REFERENCE_FPS, shotSpeed:4.5*unitScale*REFERENCE_FPS,
   shotTicks:250*HZ/REFERENCE_FPS, muzzle:CELL*4.5/16,
-  maxShots:5, wallSlide:.62, wallNear:.65
+  maxShots:5, lastStandTicks:(125-50)*HZ/REFERENCE_FPS, wallSlide:.62, wallNear:.65
 };
 export const idle:Input={throttle:0,turn:0,fire:false};
 const EPS=1e-8, PAD=1e-5;
@@ -34,7 +34,7 @@ export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:n
 }
 export const DEMO=makeMap(8,6,[[2,0,2],[4,1,2],[6,0,2],[1,3,2],[3,4,2],[5,4,2],[7,3,2]],[[2,2,1],[5,2,1],[1,3,2],[5,3,2],[3,4,1]], [{x:38,y:38,angle:0},{x:570,y:418,angle:Math.PI}]);
 export function newGame(map=DEMO,score:[number,number]=[0,0]):Game{
-  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true})),balls:[],events:[],result:null,score:[...score]};
+  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true})),balls:[],events:[],result:null,settleAt:null,score:[...score]};
 }
 type Hit={t:number;n:V};
 function circleTime(p:V,d:V,c:V,r:number){
@@ -165,10 +165,13 @@ export function tick(g:Game,inputs:readonly Input[]){
   const killed=new Set<number>();
   g.balls=g.balls.filter(b=>{const hit=fly(b,g.map,g.tanks,g.events);if(typeof hit==='number')killed.add(hit);return hit===null;});
   for(const i of killed)g.tanks[i].alive=false;
-  if(killed.size){
-    g.result=killed.size===2?'draw':g.tanks.find(p=>p.alive)!.id;
+  const alive=g.tanks.filter(p=>p.alive);
+  if(alive.length===1&&g.settleAt===null)g.settleAt=g.tick+CFG.lastStandTicks;
+  // Resolve hits first, so dying on the deadline still counts as a draw.
+  if(alive.length===0||(g.settleAt!==null&&g.tick>=g.settleAt)){
+    g.result=alive.length?alive[0].id:'draw';
     if(typeof g.result==='number')g.score[g.result]++;
-    g.balls=[];g.events.push({kind:'round'});
+    g.settleAt=null;g.balls=[];g.events.push({kind:'round'});
   }
 }
 export class FixedClock{
