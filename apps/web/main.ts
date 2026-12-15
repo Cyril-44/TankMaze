@@ -72,17 +72,13 @@ class Arena extends Phaser.Scene{
   private art!:Phaser.GameObjects.Graphics;
   create(){this.art=this.add.graphics();this.game.canvas.tabIndex=0;this.game.canvas.setAttribute('aria-label','双人坦克迷宫');this.game.canvas.addEventListener('pointerdown',()=>this.game.canvas.focus());this.draw();}
   draw(){
-    const a=this.art,g=gameState,{width:w,height:h,walls}=g.map;
+    const a=this.art,g=gameState,{width:w,height:h,cell,walls}=g.map;
     a.clear().fillStyle(0xf4ead0).fillRect(0,0,w,h);
-    for(let y=0;y<h;y+=90)for(let x=0;x<w;x+=90){
-      a.fillStyle((x/90+y/90)%2?0xf2e7cc:0xeee1c2).fillRect(x,y,90,90);
-      for(let jj=14;jj<90;jj+=15)for(let ii=14;ii<90;ii+=15)
+    for(let y=0;y<h;y+=cell)for(let x=0;x<w;x+=cell){
+      a.fillStyle((x/cell+y/cell)%2?0xf2e7cc:0xeee1c2).fillRect(x,y,cell,cell);
+      for(let jj=14;jj<cell;jj+=15)for(let ii=14;ii<cell;ii+=15)
         a.fillStyle(0x9c8b63,.16).fillCircle(x+ii,y+jj,.64);
-      a.fillStyle(0x9c8b63,.24).fillCircle(x+45,y+45,1.25);
-    }
-    for(const [i,p] of g.map.spawns.entries()){
-      a.fillStyle(colors[i],.12).fillCircle(p.x,p.y,21);
-      a.lineStyle(1,shades[i],.25).strokeCircle(p.x,p.y,21);
+      a.fillStyle(0x9c8b63,.24).fillCircle(x+cell/2,y+cell/2,1.25);
     }
     for(const r of walls){
       a.fillStyle(0x776343,.28).fillRect(r.x+2,r.y+3,r.w,r.h);
@@ -92,20 +88,20 @@ class Arena extends Phaser.Scene{
     }
     for(const p of g.tanks){
       if(!p.alive)continue;
-      a.fillStyle(0x594d35,.24).fillCircle(p.x+1.1,p.y+3,13);
+      a.fillStyle(0x594d35,.24).fillCircle(p.x+1.1,p.y+3,17);
       const rect=(cx:number,cy:number,w:number,h:number,color:number)=>{
         const cos=Math.cos(p.angle),sin=Math.sin(p.angle);
         const pts=[[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]].map(([x,y])=>({x:p.x+(x+cx)*cos-(y+cy)*sin,y:p.y+(x+cx)*sin+(y+cy)*cos}));
         a.fillStyle(color).fillPoints(pts,true);
       };
-      for(const tread of [-8,8]){
-        rect(-1,tread,22,5,0x2d302a);
-        for(const k of [-8,-3,2,7])rect(k,tread,1.3,4,0x53564b);
+      for(const tread of [-10,10]){
+        rect(-2,tread,32,6,0x2d302a);
+        for(const k of [-13,-7,-1,5,11])rect(k,tread,1.5,5,0x53564b);
       }
-      rect(-2,0,22,15,0x29352c);rect(-2,0,19,12,shades[p.id]);rect(-2,-2,17,6,colors[p.id]);
-      rect(9,0,17,6,0x273029);rect(10,-.6,14,3.1,colors[p.id]);
-      a.fillStyle(0x2d342a).fillCircle(p.x-.6,p.y,5.4);
-      a.fillStyle(colors[p.id]).fillCircle(p.x-.8,p.y-.6,3.8);
+      rect(-3,0,30,21,0x29352c);rect(-3,0,26,17,shades[p.id]);rect(-3,-2.8,23,8,colors[p.id]);
+      rect(11,0,22,7,0x273029);rect(12,-.65,18,3.8,colors[p.id]);
+      a.fillStyle(0x2d342a).fillCircle(p.x-.6,p.y,7.1);
+      a.fillStyle(colors[p.id]).fillCircle(p.x-.8,p.y-.6,5);
       if(debug)a.lineStyle(1,shades[p.id],1).strokeCircle(p.x,p.y,CFG.radius);
     }
     for(const b of g.balls){

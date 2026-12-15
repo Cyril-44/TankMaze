@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {CFG,DT,DEMO,FixedClock,fly,movedTank,newGame,tick,idle,makeMap,wallHit,type V,type Rect,type Ball,type GameEvent,type Input} from '../src/index.ts';
-const box=makeMap(3,2,[],[],[{x:45,y:45,angle:0},{x:225,y:45,angle:Math.PI}]);
+const box=makeMap(3,2,[],[],[{x:45,y:45,angle:0},{x:225,y:45,angle:Math.PI}],90);
 const near=(x:number,y:number,tol=1e-3)=>assert.ok(Math.abs(x-y)<=tol,x+' vs '+y);
 const ball=(x:number,y:number,vx:number,vy:number,owner=0):Ball=>({x,y,vx,vy,owner,life:100,armed:false});
 const moves=(throttle:number,turn=0,fire=false):Input=>({throttle,turn,fire});
@@ -15,7 +15,7 @@ test('forward, reverse, and turn are independent of rendering',()=>{
 });
 test('tank slides along wall; also cannot pass into another tank',()=>{
  const wall={x:50,y:0,w:2,h:100};
- let p=movedTank({x:20,y:30},{x:60,y:20},[wall]);near(p.x,50-CFG.radius);near(p.y,50);
+ let p=movedTank({x:20,y:30},{x:60,y:20},[wall]);near(p.x,50-CFG.radius);const t=(50-CFG.radius-20)/60;near(p.y,30+20*t+20*(1-t)*CFG.wallSlide);
  p=movedTank({x:20,y:30},{x:60,y:0},[],{x:65,y:30});near(p.x,65-2*CFG.radius);near(p.y,30);
 });
 test('rounded wall corner sweeps a circle without a phantom square hit',()=>{
@@ -82,10 +82,10 @@ test('120 seeded replays show no tank or projectile penetrating walls',()=>{
 });
 
 test('both spawn cells and all 48 tile centers connect through the demo maze',()=>{
- const todo=[{x:45,y:45}], seen=new Set(['45,45']);
+ const z=DEMO.cell, start=DEMO.spawns[0],todo=[{x:start.x,y:start.y}],seen=new Set([start.x+','+start.y]);
  for(let i=0;i<todo.length;i++){
    const here=todo[i];
-   for(const [dx,dy] of [[90,0],[-90,0],[0,90],[0,-90]]){
+   for(const [dx,dy] of [[z,0],[-z,0],[0,z],[0,-z]]){
      const p={x:here.x+dx,y:here.y+dy},k=p.x+','+p.y;
      if(seen.has(k)||p.x<0||p.y<0||p.x>=DEMO.width||p.y>=DEMO.height)continue;
      if(DEMO.walls.some(w=>wallHit(here,{x:dx,y:dy},CFG.radius,w)))continue;
@@ -93,4 +93,20 @@ test('both spawn cells and all 48 tile centers connect through the demo maze',()
    }
  }
  assert.equal(seen.size,48);
+});
+test('grazing slows down while release away from a wall stays at full pace',()=>{
+ const wall={x:50,y:0,w:8,h:100},p={x:50-CFG.radius-.00001,y:30};
+ near(movedTank(p,{x:0,y:10},[wall]).y,30+10*CFG.wallSlide);
+ near(movedTank(p,{x:-5,y:10},[wall]).y,40);
+ near(movedTank({x:p.x-3,y:30},{x:0,y:10},[wall]).y,40);
+ let q=p;
+ for(let i=0;i<10;i++)q=movedTank(q,{x:.05,y:2},[wall]);
+ near(q.y,30+20*CFG.wallSlide);
+ valid(q,CFG.radius,[wall]);
+});
+test('normal shot lifetime is exactly ten seconds before the next update drops it',()=>{
+ assert.equal(CFG.shotTicks*DT,10);
+ const b=ball(38,38,0,0);b.life=CFG.shotTicks;
+ for(let i=0;i<CFG.shotTicks;i++)assert.equal(fly(b,box,[],[]),null);
+ assert.equal(fly(b,box,[],[]),'expire');
 });

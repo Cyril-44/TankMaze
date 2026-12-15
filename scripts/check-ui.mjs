@@ -26,7 +26,7 @@ const event=(code)=>({code,preventDefault(){}});
 listeners.keydown(event('KeyE'));
 listeners.keydown(event('ArrowUp'));
 globalThis.testScene.update(0,1000/60);
-assert.match(nodes.get('telemetry').textContent,/48,45.*672,495/);
+assert.match(nodes.get('telemetry').textContent,/41,38.*567,418/);
 listeners.keyup(event('KeyE'));
 listeners.keyup(event('ArrowUp'));
 nodes.get('restart').onclick();

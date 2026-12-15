@@ -1,28 +1,28 @@
 export type V = {x:number;y:number};
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Spawn = V & {angle:number};
-export type MapData = {width:number;height:number;walls:Rect[];spawns:[Spawn,Spawn]};
+export type MapData = {width:number;height:number;cell:number;walls:Rect[];spawns:[Spawn,Spawn]};
 export type Input = {throttle:number;turn:number;fire:boolean};
 export type Tank = Spawn & {id:number;alive:boolean;cooldown:number};
 export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean};
 export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round';x?:number;y?:number;player?:number};
 export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;score:[number,number]};
 export const HZ = 60, DT = 1/HZ;
-export const CFG = {radius:13, ballRadius:3, speed:166, reverse:128, turn:3.65, shotSpeed:302, shotTicks:390, cooldown:20, maxShots:5};
+export const CFG = {radius:18, ballRadius:3, speed:166, reverse:128, turn:3.65, shotSpeed:370, shotTicks:10*HZ, cooldown:20, maxShots:5, wallSlide:.62, wallNear:.65};
 export const idle:Input={throttle:0,turn:0,fire:false};
 const EPS=1e-8, PAD=1e-5;
 const clamp=(x:number,l:number,h:number)=>Math.min(h,Math.max(l,x));
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y;
-export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:number[][],spawns:[Spawn,Spawn]):MapData {
-  const c=90,w=cols*c,h=rows*c,t=7;
-  return {width:w,height:h,spawns,walls:[
+export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:number[][],spawns:[Spawn,Spawn],c=76):MapData {
+  const w=cols*c,h=rows*c,t=8;
+  return {width:w,height:h,cell:c,spawns,walls:[
     {x:-t,y:-t,w:w+2*t,h:t},{x:-t,y:h,w:w+2*t,h:t},
     {x:-t,y:0,w:t,h},{x:w,y:0,w:t,h},
     ...vertical.map(([x,y,n])=>({x:x*c-t/2,y:y*c-t/2,w:t,h:n*c+t})),
     ...horizontal.map(([x,y,n])=>({x:x*c-t/2,y:y*c-t/2,w:n*c+t,h:t}))
   ]};
 }
-export const DEMO=makeMap(8,6,[[2,0,2],[4,1,2],[6,0,2],[1,3,2],[3,4,2],[5,4,2],[7,3,2]],[[2,2,1],[5,2,1],[1,3,2],[5,3,2],[3,4,1]], [{x:45,y:45,angle:0},{x:675,y:495,angle:Math.PI}]);
+export const DEMO=makeMap(8,6,[[2,0,2],[4,1,2],[6,0,2],[1,3,2],[3,4,2],[5,4,2],[7,3,2]],[[2,2,1],[5,2,1],[1,3,2],[5,3,2],[3,4,1]], [{x:38,y:38,angle:0},{x:570,y:418,angle:Math.PI}]);
 export function newGame(map=DEMO,score:[number,number]=[0,0]):Game{
   return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,cooldown:0})),balls:[],events:[],result:null,score:[...score]};
 }
@@ -72,18 +72,32 @@ function firstWall(p:V,d:V,r:number,walls:Rect[]):Hit|null{
 const advance=(p:V,d:V,t:number)=>{p.x+=d.x*t;p.y+=d.y*t;};
 export function movedTank(p:V,d:V,walls:Rect[],other?:V):V{
   const pos={...p};
+  // Sustained contact also drags when motion is parallel to the wall.
+  // Deliberate motion away from a wall is not penalized.
+  const pace=Math.hypot(d.x,d.y);
+  let wallDrag=pace>EPS&&walls.some(w=>{
+    const nx=pos.x-clamp(pos.x,w.x,w.x+w.w),ny=pos.y-clamp(pos.y,w.y,w.y+w.h);
+    const distance=Math.hypot(nx,ny);
+    return distance>EPS&&distance<=CFG.radius+CFG.wallNear
+      && d.x*nx+d.y*ny<=EPS;
+  });
+  if(wallDrag)d={x:d.x*CFG.wallSlide,y:d.y*CFG.wallSlide};
   for(let k=0;k<5&&Math.hypot(d.x,d.y)>EPS;k++){
     let h=firstWall(pos,d,CFG.radius,walls);
+    let hitWall=!!h;
     if(other){
       const r=2*CFG.radius,t=circleTime(pos,d,other,r);
       if(t!==null&&(!h||t<h.t-EPS)){
         const nx=pos.x+t*d.x-other.x,ny=pos.y+t*d.y-other.y,len=Math.hypot(nx,ny);
-        if(len>EPS&&d.x*nx+d.y*ny < -EPS)h={t,n:{x:nx/len,y:ny/len}};
+        if(len>EPS&&d.x*nx+d.y*ny < -EPS){h={t,n:{x:nx/len,y:ny/len}};hitWall=false;}
       }
     }
     if(!h){advance(pos,d,1);break;}
     advance(pos,d,h.t);advance(pos,h.n,PAD);
-    const s=Math.min(0,dot(d,h.n));d={x:(d.x-s*h.n.x)*(1-h.t),y:(d.y-s*h.n.y)*(1-h.t)};
+    const drag=hitWall&&!wallDrag?CFG.wallSlide:1;
+    wallDrag||=hitWall;
+    const s=Math.min(0,dot(d,h.n)), rest=(1-h.t)*drag;
+    d={x:(d.x-s*h.n.x)*rest,y:(d.y-s*h.n.y)*rest};
   }
   return pos;
 }
