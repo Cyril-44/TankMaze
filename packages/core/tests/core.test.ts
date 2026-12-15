@@ -42,11 +42,11 @@ test('projectile cannot hit owner until it has bounced; after ricochet it can',(
 });
 test('firing near a wall works; lifetime and active-shot cap apply',()=>{
  const g=newGame(box);g.tanks[0].x=CFG.radius;g.tanks[0].y=88;g.tanks[0].angle=Math.PI;
- tick(g,[moves(0,0,true),idle]);assert.equal(g.balls.length,1);
+ tick(g,[moves(0,0,true),idle]);assert.ok(g.events.some(e=>e.kind==='fire'));
  for(let i=0;i<6&&g.result===null;i++)tick(g,[idle,idle]);
  assert.equal(g.result,1);
  const roam=makeMap(30,10,[],[],[{x:45,y:45,angle:0},{x:225,y:145,angle:Math.PI}]);const m=newGame(roam);
- for(let i=0;i<150;i++)tick(m,[moves(0,0,true),idle]);
+ for(let i=0;i<150;i++)tick(m,[moves(0,0,i%2===0),idle]);
  assert.equal(m.balls.length,CFG.maxShots);
  for(let i=0;i<=CFG.shotTicks;i++)tick(m,[idle,idle]);assert.equal(m.balls.length,0);
 });
@@ -56,7 +56,7 @@ test('10 consecutive rounds finish, score once, then clear all transient state',
  for(let i=1;i<=10;i++){
    const g=playRound(score);assert.equal(g.result,0);assert.deepEqual(g.score,[i,0]);assert.equal(g.balls.length,0);
    tick(g,[moves(0,0,true),idle]);assert.deepEqual(g.score,[i,0]);score=g.score;
-   const fresh=newGame(box,score);assert.equal(fresh.result,null);assert.ok(fresh.tanks.every(p=>p.alive&&!p.cooldown));
+   const fresh=newGame(box,score);assert.equal(fresh.result,null);assert.ok(fresh.tanks.every(p=>p.alive&&p.triggerReleased));
  }
 });
 test('same-tick mutual kill is consistently a draw',()=>{
@@ -119,17 +119,25 @@ test('a tank already pointed away from the shot line can dodge a shot from 48 un
    for(let i=0;i<18&&g.result===null;i++)tick(g,[idle,moves(throttle)]);
    return g.tanks[1].alive;
  }
- assert.equal(scenario(370,166/CFG.speed),false,'v0.1.3 speed pair');
- assert.equal(scenario(CFG.shotSpeed,1),true,'v0.1.4 speed pair');
+ assert.equal(scenario(370,1),false,'prior faster projectile still hits');
+ assert.equal(scenario(CFG.shotSpeed,1),true,'classic speed pair');
  assert.equal(scenario(CFG.shotSpeed,0),false,'standing still still gets hit');
 });
-test('held fire fires every 6 simulation steps up to the unchanged five-shot cap',()=>{
+test('classic values are normalized from a 25 fps timeline and a 50-unit cell',()=>{
+ near(CFG.speed,152);near(CFG.reverse,95);near(CFG.shotSpeed,171);
+ near(CFG.shotSpeed/CFG.speed,1.125);near(CFG.turn/Math.PI*180,250);
+ near(CFG.muzzle,21.375);near(CFG.ballRadius,3.8);
+});
+test('classic firing needs release, has no timer, and caps at five active shots',()=>{
  const m=makeMap(30,6,[],[],[{x:38,y:38,angle:0},{x:510,y:170,angle:Math.PI}]);
  const g=newGame(m), fired:number[]=[];
- for(let i=0;i<70;i++){
-   tick(g,[moves(0,0,true),idle]);
+ for(let i=0;i<16;i++){
+   tick(g,[moves(0,0,i%2===0),idle]);
    if(g.events.some(e=>e.kind==='fire'))fired.push(g.tick);
  }
- assert.deepEqual(fired,[1,7,13,19,25]);
+ assert.deepEqual(fired,[1,3,5,7,9]);
  assert.equal(g.balls.length,5);
+ const h=newGame(m);
+ for(let i=0;i<45;i++)tick(h,[moves(0,0,true),idle]);
+ assert.equal(h.balls.length,1);
 });

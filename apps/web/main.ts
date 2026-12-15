@@ -190,7 +190,7 @@ class Arena extends Phaser.Scene{
         a.fillStyle(color).fillPoints(pts,true);
       };
       for(const tread of [-10,10]){
-        rect(-2,tread,32,6,0x2d302a);
+        rect(-2,tread,CFG.tankLength,6,0x2d302a);
         for(const k of [-13,-7,-1,5,11])rect(k,tread,1.5,5,0x53564b);
       }
       rect(-3,0,30,21,0x29352c);rect(-3,0,26,17,shades[p.id]);rect(-3,-2.8,23,8,colors[p.id]);

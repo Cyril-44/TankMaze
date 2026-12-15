@@ -1,5 +1,5 @@
-import {makeMap,type MapData} from './index.ts';
-const COLS=8, ROWS=6, CELL=76, N=COLS*ROWS;
+import {CELL,makeMap,type MapData} from './index.ts';
+const COLS=8, ROWS=6, N=COLS*ROWS;
 type Edge={a:number;b:number;x:number;y:number;axis:'v'|'h'};
 const openings=(e:Edge)=>(e.axis==='v'&&((e.x===1&&e.y===0)||(e.x===COLS-1&&e.y===ROWS-1)));
 export type SeededMaze=MapData & {seed:number};

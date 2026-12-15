@@ -55,7 +55,8 @@ test('two real sockets: invite, capacity, authority, input expiry, 10 scored rou
    assert.equal(view.game.tanks[0].x,x);
    let oldSeed=initial.game.map.seed;
    for(let round=1;round<=10;round++){
-     a.send(input(round===1?1:0,0,true));await pause();advance(255);
+     a.send(input(round===1?1:0,0,true));await pause();
+     for(let j=0;j<5;j++){advance(90);await new Promise(r=>setTimeout(r,4));if(a.queue.some(m=>state(round)(m)&&m.game.result!==null))break;}
      const stop=m=>state(round)(m)&&m.game.result!==null;
      const [endA,endB]=await Promise.all([a.wait(stop),b.wait(stop)]);
      assert.equal(endA.game.result,endB.game.result);

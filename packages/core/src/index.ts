@@ -3,18 +3,28 @@ export type Rect = {x:number;y:number;w:number;h:number};
 export type Spawn = V & {angle:number};
 export type MapData = {width:number;height:number;cell:number;walls:Rect[];spawns:[Spawn,Spawn]};
 export type Input = {throttle:number;turn:number;fire:boolean};
-export type Tank = Spawn & {id:number;alive:boolean;cooldown:number};
+export type Tank = Spawn & {id:number;alive:boolean;triggerReleased:boolean};
 export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean};
 export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round';x?:number;y?:number;player?:number};
 export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;score:[number,number]};
 export const HZ = 60, DT = 1/HZ;
-export const CFG = {radius:18, ballRadius:3, speed:200, reverse:152, turn:3.65, shotSpeed:310, shotTicks:10*HZ, cooldown:6, maxShots:5, wallSlide:.62, wallNear:.65};
+// Classic Flash v4.03 uses a 25 fps root timeline and expresses linear speeds
+// relative to a 50-unit cell. Convert once to the current 76-unit play grid.
+export const CELL = 76, REFERENCE_FPS = 25;
+const unitScale=CELL/50;
+export const CFG = {
+  radius:18, ballRadius:2.5*unitScale, tankLength:81*.0055*CELL,
+  speed:4*unitScale*REFERENCE_FPS, reverse:2.5*unitScale*REFERENCE_FPS,
+  turn:10*Math.PI/180*REFERENCE_FPS, shotSpeed:4.5*unitScale*REFERENCE_FPS,
+  shotTicks:250*HZ/REFERENCE_FPS, muzzle:CELL*4.5/16,
+  maxShots:5, wallSlide:.62, wallNear:.65
+};
 export const idle:Input={throttle:0,turn:0,fire:false};
 const EPS=1e-8, PAD=1e-5;
 const clamp=(x:number,l:number,h:number)=>Math.min(h,Math.max(l,x));
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y;
-export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:number[][],spawns:[Spawn,Spawn],c=76):MapData {
-  const w=cols*c,h=rows*c,t=8;
+export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:number[][],spawns:[Spawn,Spawn],c=CELL):MapData {
+  const w=cols*c,h=rows*c,t=2*Math.max(1,Math.floor(c/16));
   return {width:w,height:h,cell:c,spawns,walls:[
     {x:-t,y:-t,w:w+2*t,h:t},{x:-t,y:h,w:w+2*t,h:t},
     {x:-t,y:0,w:t,h},{x:w,y:0,w:t,h},
@@ -24,7 +34,7 @@ export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:n
 }
 export const DEMO=makeMap(8,6,[[2,0,2],[4,1,2],[6,0,2],[1,3,2],[3,4,2],[5,4,2],[7,3,2]],[[2,2,1],[5,2,1],[1,3,2],[5,3,2],[3,4,1]], [{x:38,y:38,angle:0},{x:570,y:418,angle:Math.PI}]);
 export function newGame(map=DEMO,score:[number,number]=[0,0]):Game{
-  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,cooldown:0})),balls:[],events:[],result:null,score:[...score]};
+  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true})),balls:[],events:[],result:null,score:[...score]};
 }
 type Hit={t:number;n:V};
 function circleTime(p:V,d:V,c:V,r:number){
@@ -140,12 +150,17 @@ export function tick(g:Game,inputs:readonly Input[]){
   }
   for(const p of g.tanks){
     if(!p.alive)continue;
-    p.cooldown=Math.max(0,p.cooldown-1);
-    if(inputs[p.id]?.fire&&!p.cooldown&&g.balls.filter(b=>b.owner===p.id).length<CFG.maxShots){
-      g.balls.push({x:p.x,y:p.y,vx:CFG.shotSpeed*Math.cos(p.angle),vy:CFG.shotSpeed*Math.sin(p.angle),owner:p.id,life:CFG.shotTicks,armed:false});
-      p.cooldown=CFG.cooldown;
-      g.events.push({kind:'fire',x:p.x,y:p.y,player:p.id});
-    }
+    const held=!!inputs[p.id]?.fire;
+    if(!held){p.triggerReleased=true;continue;}
+    if(!p.triggerReleased||g.balls.filter(b=>b.owner===p.id).length>=CFG.maxShots)continue;
+    p.triggerReleased=false;
+    const face={x:Math.cos(p.angle),y:Math.sin(p.angle)};
+    const muzzle={x:face.x*CFG.muzzle,y:face.y*CFG.muzzle};
+    const blocked=firstWall(p,muzzle,CFG.ballRadius,g.map.walls);
+    const dist=blocked?Math.max(0,blocked.t-2*PAD/CFG.muzzle):1;
+    const x=p.x+muzzle.x*dist,y=p.y+muzzle.y*dist;
+    g.balls.push({x,y,vx:CFG.shotSpeed*face.x,vy:CFG.shotSpeed*face.y,owner:p.id,life:CFG.shotTicks,armed:false});
+    g.events.push({kind:'fire',x,y,player:p.id});
   }
   const killed=new Set<number>();
   g.balls=g.balls.filter(b=>{const hit=fly(b,g.map,g.tanks,g.events);if(typeof hit==='number')killed.add(hit);return hit===null;});
