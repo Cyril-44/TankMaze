@@ -1,3 +1,5 @@
+import {movedTank,tankHitTime,turnTank} from './tank-shape.ts';
+export {movedTank} from './tank-shape.ts';
 import {beginEquipmentTick,collectEquipment,explodeFrag,immobilized,newArsenal,steer,updateMines,useEquipment,type Arsenal,type Equipment,type Projectile} from './weapons.ts';
 export type V = {x:number;y:number};
 export type Rect = {x:number;y:number;w:number;h:number};
@@ -14,7 +16,7 @@ export const HZ = 60, DT = 1/HZ;
 export const CELL = 76, REFERENCE_FPS = 25;
 const unitScale=CELL/50;
 export const CFG = {
-  radius:18, ballRadius:2.5*unitScale, tankLength:81*.0055*CELL,
+  ballRadius:2.5*unitScale,
   speed:4*unitScale*REFERENCE_FPS, reverse:2.5*unitScale*REFERENCE_FPS,
   turn:10*Math.PI/180*REFERENCE_FPS, shotSpeed:4.5*unitScale*REFERENCE_FPS,
   shotTicks:250*HZ/REFERENCE_FPS, muzzle:CELL*4.5/16,
@@ -81,37 +83,6 @@ export function firstWall(p:V,d:V,r:number,walls:Rect[]):Hit|null{
   return len>EPS?{t:first,n:{x:nx/len,y:ny/len}}:null;
 }
 export const advance=(p:V,d:V,t:number)=>{p.x+=d.x*t;p.y+=d.y*t;};
-export function movedTank(p:V,d:V,walls:Rect[],other?:V):V{
-  const pos={...p};
-  // Sustained contact also drags when motion is parallel to the wall.
-  // Deliberate motion away from a wall is not penalized.
-  const pace=Math.hypot(d.x,d.y);
-  let wallDrag=pace>EPS&&walls.some(w=>{
-    const nx=pos.x-clamp(pos.x,w.x,w.x+w.w),ny=pos.y-clamp(pos.y,w.y,w.y+w.h);
-    const distance=Math.hypot(nx,ny);
-    return distance>EPS&&distance<=CFG.radius+CFG.wallNear
-      && d.x*nx+d.y*ny<=EPS;
-  });
-  if(wallDrag)d={x:d.x*CFG.wallSlide,y:d.y*CFG.wallSlide};
-  for(let k=0;k<5&&Math.hypot(d.x,d.y)>EPS;k++){
-    let h=firstWall(pos,d,CFG.radius,walls);
-    let hitWall=!!h;
-    if(other){
-      const r=2*CFG.radius,t=circleTime(pos,d,other,r);
-      if(t!==null&&(!h||t<h.t-EPS)){
-        const nx=pos.x+t*d.x-other.x,ny=pos.y+t*d.y-other.y,len=Math.hypot(nx,ny);
-        if(len>EPS&&d.x*nx+d.y*ny < -EPS){h={t,n:{x:nx/len,y:ny/len}};hitWall=false;}
-      }
-    }
-    if(!h){advance(pos,d,1);break;}
-    advance(pos,d,h.t);advance(pos,h.n,PAD);
-    const drag=hitWall&&!wallDrag?CFG.wallSlide:1;
-    wallDrag||=hitWall;
-    const s=Math.min(0,dot(d,h.n)), rest=(1-h.t)*drag;
-    d={x:(d.x-s*h.n.x)*rest,y:(d.y-s*h.n.y)*rest};
-  }
-  return pos;
-}
 export function fly(ball:Ball,map:MapData,targets:Tank[],events:GameEvent[]):number|'expire'|null{
   if(--ball.life<0)return 'expire';
   let remain=DT;
@@ -120,7 +91,7 @@ export function fly(ball:Ball,map:MapData,targets:Tank[],events:GameEvent[]):num
     let target:{id:number;t:number}|null=null;
     for(const tank of targets){
       if(!tank.alive||(ball.owner===tank.id&&!ball.armed))continue;
-      const t=circleTime(ball,d,tank,CFG.radius+CFG.ballRadius);
+      const t=tankHitTime(ball,d,CFG.ballRadius,tank);
       if(t!==null&&(!target||t<target.t-EPS))target={id:tank.id,t};
     }
     if(target&&(!wall||target.t<wall.t-EPS)){
@@ -146,9 +117,10 @@ export function tick(g:Game,inputs:readonly Input[]){
   for(const i of (g.tick%2?[0,1]:[1,0])){
     const p=g.tanks[i], cmd=inputs[i]??idle;
     if(!p.alive||immobilized(g,p))continue;
-    p.angle=(p.angle+clamp(cmd.turn,-1,1)*CFG.turn*DT)%(Math.PI*2);
+    const other=g.tanks[1-i].alive?g.tanks[1-i]:undefined;
+    p.angle=turnTank(p,clamp(cmd.turn,-1,1)*CFG.turn*DT,g.map.walls,other)%(Math.PI*2);
     const thrust=clamp(cmd.throttle,-1,1), len=thrust*(thrust>=0?CFG.speed:CFG.reverse)*DT;
-    const moved=movedTank(p,{x:Math.cos(p.angle)*len,y:Math.sin(p.angle)*len},g.map.walls,g.tanks[1-i].alive?g.tanks[1-i]:undefined);
+    const moved=movedTank(p,{x:Math.cos(p.angle)*len,y:Math.sin(p.angle)*len},g.map.walls,other);
     p.x=moved.x;p.y=moved.y;
   }
   collectEquipment(g);

@@ -1,7 +1,9 @@
+import {TANK_TREADS,tankOverlaps} from '../src/tank-shape.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {CFG,DT,DEMO,FixedClock,fly,movedTank,newGame,tick,idle,makeMap,wallHit,type V,type Rect,type Ball,type GameEvent,type Input} from '../src/index.ts';
 const box=makeMap(3,2,[],[],[{x:45,y:45,angle:0},{x:225,y:45,angle:Math.PI}],90);
+const nose=TANK_TREADS[0].x+TANK_TREADS[0].w/2;
 const near=(x:number,y:number,tol=1e-3)=>assert.ok(Math.abs(x-y)<=tol,x+' vs '+y);
 const ball=(x:number,y:number,vx:number,vy:number,owner=0):Ball=>({x,y,vx,vy,owner,life:100,armed:false});
 const moves=(throttle:number,turn=0,fire=false):Input=>({throttle,turn,fire});
@@ -15,8 +17,8 @@ test('forward, reverse, and turn are independent of rendering',()=>{
 });
 test('tank slides along wall; also cannot pass into another tank',()=>{
  const wall={x:50,y:0,w:2,h:100};
- let p=movedTank({x:20,y:30},{x:60,y:20},[wall]);near(p.x,50-CFG.radius);const t=(50-CFG.radius-20)/60;near(p.y,30+20*t+20*(1-t)*CFG.wallSlide);
- p=movedTank({x:20,y:30},{x:60,y:0},[],{x:65,y:30});near(p.x,65-2*CFG.radius);near(p.y,30);
+ let p=movedTank({x:20,y:30,angle:0},{x:60,y:20},[wall]);near(p.x,50-nose);const t=(50-nose-20)/60;near(p.y,30+20*t+20*(1-t)*CFG.wallSlide);
+ p=movedTank({x:20,y:30,angle:0},{x:60,y:0},[],{x:65,y:30,angle:0});near(p.x,65-TANK_TREADS[0].w);near(p.y,30);
 });
 test('rounded wall corner sweeps a circle without a phantom square hit',()=>{
  const r={x:50,y:50,w:10,h:10};
@@ -41,7 +43,7 @@ test('projectile cannot hit owner until it has bounced; after ricochet it can',(
  assert.equal(fly(b,box,[g.tanks[0]],[]),0);
 });
 test('firing near a wall works; lifetime and active-shot cap apply',()=>{
- const g=newGame(box);g.tanks[0].x=CFG.radius;g.tanks[0].y=88;g.tanks[0].angle=Math.PI;
+ const g=newGame(box);g.tanks[0].x=nose;g.tanks[0].y=88;g.tanks[0].angle=Math.PI;
  tick(g,[moves(0,0,true),idle]);assert.ok(g.events.some(e=>e.kind==='fire'));
  for(let i=0;i<6+CFG.lastStandTicks&&g.result===null;i++)tick(g,[idle,idle]);
  assert.equal(g.result,1);
@@ -74,7 +76,8 @@ test('120 seeded replays show no tank or projectile penetrating walls',()=>{
    for(let step=0;step<480&&a.result===null;step++){
      const cmd=()=>moves(Math.floor(rng()*3)-1,Math.floor(rng()*3)-1,rng()<.4);
      const input=[cmd(),cmd()];tick(a,input);tick(b,input);
-     for(const p of a.tanks)if(p.alive)valid(p,CFG.radius,a.map.walls);
+     for(const p of a.tanks)if(p.alive)assert.equal(tankOverlaps(p,a.map.walls),false,JSON.stringify({seed,step,p}));
+     if(a.tanks.every(t=>t.alive))assert.equal(tankOverlaps(a.tanks[0],[],a.tanks[1]),false,JSON.stringify({seed,step,tanks:a.tanks}));
      for(const p of a.balls)valid(p,CFG.ballRadius,a.map.walls);
    }
    assert.deepEqual(a,b);
@@ -88,21 +91,22 @@ test('both spawn cells and all 48 tile centers connect through the demo maze',()
    for(const [dx,dy] of [[z,0],[-z,0],[0,z],[0,-z]]){
      const p={x:here.x+dx,y:here.y+dy},k=p.x+','+p.y;
      if(seen.has(k)||p.x<0||p.y<0||p.x>=DEMO.width||p.y>=DEMO.height)continue;
-     if(DEMO.walls.some(w=>wallHit(here,{x:dx,y:dy},CFG.radius,w)))continue;
+     const driven=movedTank({...here,angle:Math.atan2(dy,dx)},{x:dx,y:dy},DEMO.walls);
+     if(Math.hypot(driven.x-p.x,driven.y-p.y)>1e-3)continue;
      seen.add(k);todo.push(p);
    }
  }
  assert.equal(seen.size,48);
 });
 test('grazing slows down while release away from a wall stays at full pace',()=>{
- const wall={x:50,y:0,w:8,h:100},p={x:50-CFG.radius-.00001,y:30};
+ const wall={x:50,y:0,w:8,h:100},p={x:50-nose-.00001,y:30,angle:0};
  near(movedTank(p,{x:0,y:10},[wall]).y,30+10*CFG.wallSlide);
  near(movedTank(p,{x:-5,y:10},[wall]).y,40);
- near(movedTank({x:p.x-3,y:30},{x:0,y:10},[wall]).y,40);
+ near(movedTank({...p,x:p.x-3},{x:0,y:10},[wall]).y,40);
  let q=p;
  for(let i=0;i<10;i++)q=movedTank(q,{x:.05,y:2},[wall]);
  near(q.y,30+20*CFG.wallSlide);
- valid(q,CFG.radius,[wall]);
+ assert.equal(tankOverlaps(q,[wall]),false);
 });
 test('normal shot lifetime is exactly ten seconds before the next update drops it',()=>{
  assert.equal(CFG.shotTicks*DT,10);

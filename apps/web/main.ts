@@ -1,3 +1,4 @@
+import {TANK_HULL,TANK_TREADS,TANK_SOLID,tankCorners} from '../../packages/core/src/tank-shape';
 import {WEAPONS,weaponStatus,laserPreview} from '../../packages/core/src/weapons';
 import Phaser from 'phaser';
 import {newGame,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
@@ -244,18 +245,18 @@ class Arena extends Phaser.Scene{
         const pts=[[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]].map(([x,y])=>({x:p.x+(x+cx)*cos-(y+cy)*sin,y:p.y+(x+cx)*sin+(y+cy)*cos}));
         a.fillStyle(color).fillPoints(pts,true);
       };
-      for(const tread of [-10,10]){
-        rect(-2,tread,CFG.tankLength,6,0x2d302a);
-        for(const k of [-13,-7,-1,5,11])rect(k,tread,1.5,5,0x53564b);
+      for(const tread of TANK_TREADS){
+        a.fillStyle(0x2d302a).fillPoints(tankCorners(p,tread),true);
+        for(const k of [-13,-7,-1,5,11])rect(k,tread.y,1.5,5,0x53564b);
       }
-      rect(-3,0,30,21,0x29352c);rect(-3,0,26,17,shades[p.id]);rect(-3,-2.8,23,8,colors[p.id]);
+      a.fillStyle(0x29352c).fillPoints(tankCorners(p,TANK_HULL),true);rect(-3,0,26,17,shades[p.id]);rect(-3,-2.8,23,8,colors[p.id]);
       rect(11,0,22,7,0x273029);rect(12,-.65,18,3.8,colors[p.id]);
       a.fillStyle(0x2d342a).fillCircle(p.x-.6,p.y,7.1);
       a.fillStyle(colors[p.id]).fillCircle(p.x-.8,p.y-.6,5);
       if(p.equipment)a.lineStyle(1.5,WEAPONS[p.equipment.kind].color,.8).strokeCircle(p.x,p.y,20);
       if(p.equipment?.kind==='deathRay'&&p.equipment.chargeAt!==null)
         a.lineStyle(2,WEAPONS.deathRay.color,.65).lineBetween(p.x,p.y,p.x+36*Math.cos(p.angle),p.y+36*Math.sin(p.angle));
-      if(debug)a.lineStyle(1,shades[p.id],1).strokeCircle(p.x,p.y,CFG.radius);
+      if(debug)for(const part of TANK_SOLID)a.lineStyle(1,0xfff4ae,1).strokePoints(tankCorners(p,part),true);
     }
     for(const b of g.balls){
       a.fillStyle(colors[b.owner],.44).fillCircle(b.x,b.y,5.6);

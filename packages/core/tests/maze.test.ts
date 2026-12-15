@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {CFG,wallHit} from '../src/index.ts';
+import {movedTank} from '../src/index.ts';
 import {generateMaze,nextMaze,layoutKey} from '../src/maze.ts';
 test('256 random mazes connect all cells, allow both starts, and have optional paths',()=>{
  const signatures=new Set<string>();
@@ -8,7 +8,10 @@ test('256 random mazes connect all cells, allow both starts, and have optional p
    const m=generateMaze(seed), c=m.cell, [p0,p1]=m.spawns;
    const at=(x:number,y:number)=>x+','+y;
    const reachable=new Set([at(p0.x,p0.y)]), q=[p0];
-   const can=(x:number,y:number,dx:number,dy:number)=>!m.walls.some(w=>wallHit({x,y},{x:dx,y:dy},CFG.radius,w));
+   const can=(x:number,y:number,dx:number,dy:number)=>{
+     const q=movedTank({x,y,angle:Math.atan2(dy,dx)},{x:dx,y:dy},m.walls);
+     return Math.hypot(q.x-x-dx,q.y-y-dy)<1e-3;
+   };
    let links=0;
    for(let i=0;i<q.length;i++){
      const {x,y}=q[i];

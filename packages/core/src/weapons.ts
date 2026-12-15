@@ -1,5 +1,6 @@
+import {tankHitTime} from './tank-shape.ts';
 import {chasePoint} from './maze-route.ts';
-import {CFG, DT, HZ, advance, circleTime, firstWall, type Ball, type Game, type Input, type Tank, type V} from './index.ts';
+import {CFG, DT, HZ, advance, firstWall, type Ball, type Game, type Input, type Tank, type V} from './index.ts';
 
 export const WEAPONS = {
   laser:{label:'激光', glyph:'↯',color:0x158eae, ammo:1},
@@ -51,7 +52,7 @@ function pickups(g:Game){
     }
   }
   a.crates=a.crates.filter(c=>{
-    const t=g.tanks.find(t=>t.alive&&!t.equipment&&!g.balls.some(b=>b.owner===t.id&&(b.kind==='frag'||b.kind==='remote'))&&near(t,c,CFG.radius+8));
+    const t=g.tanks.find(t=>t.alive&&!t.equipment&&!g.balls.some(b=>b.owner===t.id&&(b.kind==='frag'||b.kind==='remote'))&&near(t,c,26));
     if(!t)return true;
     t.equipment=equip(c.kind);
     g.events.push({kind:'pickup',x:c.x,y:c.y,player:t.id});return false;
@@ -94,7 +95,7 @@ function traceBeam(g:Game,t:Tank,pierce:boolean){
     let fraction=hit?.t??1, victim:Tank|undefined;
     for(const u of g.tanks){
       if(!u.alive||(u.id===t.id&&bounce===0))continue;
-      const s=circleTime(p,d,u,CFG.radius);
+      const s=tankHitTime(p,d,0,u);
       if(s!==null&&s<=fraction){
         if(pierce)victims.add(u.id);
         else {victim=u;fraction=s;}
@@ -182,7 +183,7 @@ export function steer(g:Game,b:Ball,inputs:readonly Input[]){
 }
 export function updateMines(g:Game){
   g.arsenal.mines=g.arsenal.mines.filter(m=>{
-    const touched=g.tanks.some(t=>t.alive&&near(t,m,CFG.radius+5));
+    const touched=g.tanks.some(t=>t.alive&&tankHitTime(m,{x:0,y:0},5,t)!==null);
     if(!m.armed){if(!touched)m.armed=true;}
     else if(touched)m.contact=true;
     else if(m.contact&&m.blastAt===null)m.blastAt=g.tick+frames(6);
