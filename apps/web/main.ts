@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
-import {newGame,tick,FixedClock,CFG,DEMO,type Input,type GameEvent} from '../../packages/core/src/index';
+import {newGame,tick,FixedClock,CFG,type Input,type GameEvent} from '../../packages/core/src/index';
+import {RoomLink,type HostMessage} from './room';
+import {nextMaze} from '../../packages/core/src/maze';
+const randomSeed=()=>globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
 const $=<T extends HTMLElement=HTMLElement>(s:string)=>document.querySelector(s) as T;
 const colors=[0x51b68c,0xf18860];
 const shades=[0x23745b,0xb64d33];
@@ -9,14 +12,21 @@ const down=new Set<string>();
 const fmt=(s:string)=>({ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Enter:'Enter',Space:'Space'}[s]??s.replace('Key','').replace('Digit',''));
 try{const v=JSON.parse(localStorage.getItem('tank-layout-v2')??'null');if(Array.isArray(v)&&v.length===2&&v.every(a=>Array.isArray(a)&&a.length===5&&a.every(s=>typeof s==='string'))&&new Set(v.flat()).size===10&&v.flat().every(k=>!['KeyR','Backquote','Escape','Tab'].includes(k))) layouts.splice(0,2,...v);}catch{}
 let binding:[number,number]|null=null;
-let gameState=newGame(), debug=false, audio:AudioContext|null=null, muted=true;
+let link:RoomLink|null=null, roomCode='', mySeat:0|1|null=null, remoteWaiting=false, rematch=0;
+let localScore:[number,number]=[0,0], sendAt=-Infinity, lastInput='';
+const messages:Record<string,string>={missing_room:'找不到这个房间，检查邀请码和服务器地址。',bad_code:'请输入 6 位邀请码。',room_full:'这间房已有两位玩家。',server_full:'服务器房间数已满。',invalid_message:'版本不匹配或消息无效。',invalid_input:'服务器拒绝了操作输入。'};
+
+let round=1, arenaMap=nextMaze(randomSeed());
+let gameState=newGame(arenaMap), debug=false, audio:AudioContext|null=null, muted=true;
 const clock=new FixedClock();
 const marks:{x:number;y:number;kind:string;frames:number}[]=[];
 const ui=()=>{
   gameState.score.forEach((n,i)=>$('#score'+i).textContent=String(n));
   const r=gameState.result,f=r==='draw'?'平局':r===null?'交战中':names[r]+'获胜';
-  $('#match-state').textContent=f; $('#round-title').textContent=r===null?'':f;
-  $('#round-overlay').hidden=r===null;
+  $('#round-code').textContent='ROUND '+String(round).padStart(2,'0');
+  $('#match-state').textContent=remoteWaiting?'等待队友':f; $('#round-title').textContent=r===null?'':f;
+  $('#round-overlay').hidden=remoteWaiting||r===null;
+  $('#next-round').textContent=mySeat!==null?'准备新回合 '+rematch+'/2':'再来一局 · R';
 };
 function controls(){
   for(let i=0;i<2;i++) for(let j=0;j<5;j++){
@@ -25,11 +35,72 @@ function controls(){
     b.onclick=()=>{binding=[i,j];down.clear();controls();};
   }
 }
-function restart(clear=false){gameState=newGame(DEMO,clear?[0,0]:gameState.score);clock.reset();down.clear();marks.length=0;ui();}
+function restart(clear=false){
+  if(mySeat!==null){
+    if(!remoteWaiting&&!clear){down.clear();sendLocalInput(performance.now(),true);link?.ready();}
+    return;
+  }
+  round=clear?1:round+1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,clear?[0,0]:gameState.score);clock.reset();down.clear();marks.length=0;ui();
+}
+function status(text:string){$('#room-status').textContent=text;}
+function lobbyButtons(){
+  $('#create-room').toggleAttribute('disabled',!!link);
+  $('#join-room').toggleAttribute('disabled',!!link);
+  $('#leave-room').hidden=!link;
+  $('#room-code-box').hidden=!roomCode;
+  $<HTMLInputElement>('#share-code').value=roomCode;
+  $('#reset').toggleAttribute('disabled',mySeat!==null);
+  $('#restart').textContent=mySeat!==null?'准备新回合 · R':'新回合 · R';
+  $('#play-mode').textContent=mySeat===null?'本地双人 · 01':'邀请码联机 · '+(mySeat+1)+'P';
+}
+function leaveOnline(){
+  if(mySeat!==null){
+    gameState=newGame(arenaMap,localScore);round=1;marks.length=0;
+  }
+  link=null;roomCode='';mySeat=null;remoteWaiting=false;rematch=0;sendAt=-Infinity;lastInput='';
+  down.clear(); clock.reset(); ui();lobbyButtons();
+}
+function netMessage(m:HostMessage){
+  if(m.type==='error'){status(messages[m.reason]??'操作没成功，请重试。');if(mySeat===null){const old=link;leaveOnline();old?.close();}return;}
+  if(m.type==='joined'){
+    localScore=[...gameState.score];
+    roomCode=m.code;mySeat=m.seat;remoteWaiting=true;marks.length=0;down.clear();clock.reset();lobbyButtons();ui();
+    status('你是 '+names[m.seat]+'。把邀请码发给队友。');return;
+  }
+  if(m.type==='waiting'){
+    remoteWaiting=true;rematch=0;down.clear();ui();status('等待队友加入。加入后会开新一局。');return;
+  }
+  const newRound=remoteWaiting||round!==m.round, previousReady=rematch;
+  round=m.round;rematch=m.ready;remoteWaiting=false;gameState=m.game;
+  if(newRound){marks.length=0;sendAt=-Infinity;lastInput='';focusArena();}
+  for(const e of m.game.events)effect(e);
+  if(newRound||rematch!==previousReady)status('双方已连接 · '+(rematch?'准备新回合 '+rematch+'/2':'R 申请换图，双方确认后开始'));
+  ui();
+}
+function openRoom(create:boolean){
+  if(link)return;
+  if(!['http:','https:'].includes(location.protocol)){
+    status('离线 HTML 只能本地双人。先按 README 启动服务器，再打开它打印的网址。');return;
+  }
+  const code=$<HTMLInputElement>('#room-code').value.trim().toUpperCase();
+  if(!create&&!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(code)){status(messages.bad_code);return;}
+  status('正在连接…');
+  const current=new RoomLink(create?{type:'create'}:{type:'join',code},
+    m=>{if(link===current)netMessage(m);},
+    ()=>{if(link===current){leaveOnline();status('连接已断开。重新加入会开始新一局。');}});
+  link=current;lobbyButtons();
+}
+function sendLocalInput(now:number,force=false){
+  if(mySeat===null||remoteWaiting||!link)return;
+  // Either local key set controls this browser's only authorized seat.
+  const a=read(mySeat),b=read(1-mySeat),cmd={throttle:a.throttle||b.throttle,turn:a.turn||b.turn,fire:a.fire||b.fire};
+  const key=[cmd.throttle,cmd.turn,cmd.fire].join('/');
+  if(force||key!==lastInput||now-sendAt>=100){link.input(cmd);lastInput=key;sendAt=now;}
+}
 function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String(debug));$('#telemetry').hidden=!debug;}
 function read(i:number):Input{const k=layouts[i];return {throttle:+down.has(k[0])-+down.has(k[1]),turn:+down.has(k[3])-+down.has(k[2]),fire:down.has(k[4])};}
 window.addEventListener('keydown',e=>{
-  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.ctrlKey||e.metaKey||e.altKey||e.target instanceof HTMLInputElement)return;
   if(binding){
     if(e.repeat)return;
     if(e.code==='Tab')return;
@@ -44,12 +115,26 @@ window.addEventListener('keydown',e=>{
   if(e.code==='KeyR'||e.code==='Backquote'||layouts.some(row=>row.includes(e.code)))e.preventDefault();
   if(!e.repeat&&e.code==='KeyR'){restart();return;}
   if(!e.repeat&&e.code==='Backquote'){flipDebug();return;}
-  down.add(e.code);
+  down.add(e.code);sendLocalInput(performance.now());
 });
-window.addEventListener('keyup',e=>down.delete(e.code));
-window.addEventListener('blur',()=>{down.clear();clock.reset();binding=null;controls();});
-document.addEventListener('visibilitychange',()=>{down.clear();clock.reset();});
+window.addEventListener('keyup',e=>{down.delete(e.code);sendLocalInput(performance.now());});
+window.addEventListener('blur',()=>{down.clear();sendLocalInput(performance.now(),true);clock.reset();binding=null;controls();});
+document.addEventListener('visibilitychange',()=>{down.clear();sendLocalInput(performance.now(),true);clock.reset();});
 const focusArena=()=>document.querySelector('canvas')?.focus();
+$('#room-toggle').onclick=()=>{
+  const p=$('#room-panel');p.hidden=!p.hidden;
+  $('#room-toggle').setAttribute('aria-expanded',String(!p.hidden));
+};
+$('#create-room').onclick=()=>openRoom(true);
+$('#join-room').onclick=()=>openRoom(false);
+$('#room-code').addEventListener('keydown',e=>{if((e as KeyboardEvent).key==='Enter'){e.preventDefault();openRoom(false);}});
+$('#room-code').addEventListener('focus',()=>{down.clear();sendLocalInput(performance.now(),true);});
+$('#leave-room').onclick=()=>{const old=link;leaveOnline();old?.close();status('已离开房间，本机双人仍可玩。');};
+$('#copy-code').onclick=async()=>{
+  const field=$<HTMLInputElement>('#share-code');
+  try{await navigator.clipboard.writeText(field.value);status('邀请码已复制。');}
+  catch{field.focus();field.select();status('已选中邀请码，按 ⌘C 或 Ctrl+C 复制。');}
+};
 $('#restart').onclick=()=>{restart();focusArena();};
 $('#next-round').onclick=()=>{restart();focusArena();};
 $('#reset').onclick=()=>{restart(true);focusArena();};
@@ -67,6 +152,10 @@ function sfx(e:GameEvent){
   o.frequency.exponentialRampToValueAtTime(e.kind==='fire'?125:50,t+.09);
   g.gain.setValueAtTime(.075,t);g.gain.exponentialRampToValueAtTime(.001,t+.10);
   o.connect(g).connect(a.destination);o.start(t);o.stop(t+.11);
+}
+function effect(e:GameEvent){
+  sfx(e);
+  if((e.kind==='hit'||e.kind==='bounce')&&e.x!==undefined&&e.y!==undefined)marks.push({x:e.x,y:e.y,kind:e.kind,frames:24});
 }
 class Arena extends Phaser.Scene{
   private art!:Phaser.GameObjects.Graphics;
@@ -118,19 +207,18 @@ class Arena extends Phaser.Scene{
   }
   update(_t:number,delta:number){
     clock.frame(delta/1000,()=>{
-      tick(gameState,[read(0),read(1)]);
       for(const m of marks)m.frames--;
       while(marks[0]&&marks[0].frames<=0)marks.shift();
-      for(const e of gameState.events){
-        sfx(e);
-        if((e.kind==='hit'||e.kind==='bounce')&&e.x!==undefined&&e.y!==undefined)marks.push({x:e.x,y:e.y,kind:e.kind,frames:24});
-        if(e.kind==='round')ui();
+      if(mySeat===null){
+        tick(gameState,[read(0),read(1)]);
+        for(const e of gameState.events){effect(e);if(e.kind==='round')ui();}
       }
     });
-    if(debug)$('#telemetry').textContent='tick '+gameState.tick+'  /  '+gameState.balls.length+' 发  /  '+gameState.tanks.map(p=>p.x.toFixed(0)+','+p.y.toFixed(0)).join('  ·  ');
+    sendLocalInput(performance.now());
+    if(debug)$('#telemetry').textContent='seed '+(gameState.map as {seed?:number}).seed+'  /  tick '+gameState.tick+'  /  '+gameState.balls.length+' 发  /  '+gameState.tanks.map(p=>p.x.toFixed(0)+','+p.y.toFixed(0)).join('  ·  ');
     this.draw();
   }
 }
-controls();ui();
-new Phaser.Game({type:Phaser.CANVAS,width:DEMO.width,height:DEMO.height,parent:'arena',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH}});
+controls();ui();lobbyButtons();
+new Phaser.Game({type:Phaser.CANVAS,width:arenaMap.width,height:arenaMap.height,parent:'arena',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH}});
 

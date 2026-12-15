@@ -1,20 +1,34 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
+import {generateMaze} from '../packages/core/src/maze.ts';
+import {newGame} from '../packages/core/src/index.ts';
 const html=await readFile('dist/index.html','utf8');
 assert.ok(!/<script[^>]+src=/i.test(html),'bundle should work offline');
 const ids=[...html.slice(0,html.indexOf('<script>')).matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]);
 assert.equal(new Set(ids).size,ids.length);
-const nodes=new Map(ids.map(id=>[id,{textContent:'',hidden:['round-overlay','telemetry'].includes(id),setAttribute(){}}]));
+const nodes=new Map(ids.map(id=>[id,{textContent:'',value:'',hidden:['round-overlay','telemetry','room-panel'].includes(id),setAttribute(){},toggleAttribute(){},addEventListener(){}}]));
 const canvas={focus(){},setAttribute(){},addEventListener(){}};
 const selectors=(s)=>s==='canvas'?canvas:nodes.get(s.slice(1))??null;
 const listeners={};
 globalThis.document={querySelector:selectors,addEventListener(){}};
 globalThis.window={addEventListener(k,fn){listeners[k]=fn;}};
 globalThis.HTMLButtonElement=class{};
+globalThis.HTMLInputElement=class{};
 globalThis.localStorage={getItem(){return null;},setItem(){}};
 const inner='const g=new Proxy({}, {get(){return (...args)=>{ if(args.some(x=>typeof x==="number"&&!Number.isFinite(x)))throw Error("nonfinite draw");return g;}}});export default {Scene:class{constructor(){this.add={graphics:()=>g};this.game={canvas:globalThis.testCanvas};}},Game:class{constructor(c){globalThis.testScene=new c.scene();globalThis.testScene.create();}},CANVAS:1,Scale:{FIT:1,CENTER_BOTH:1}}';
 globalThis.testCanvas=canvas;
+globalThis.location=new URL('http://localhost:4173');
+let mock=null;
+globalThis.WebSocket=class{
+  static OPEN=1;
+  events={};sent=[];readyState=1;
+  constructor(url){assert.equal(url.href,'ws://localhost:4173/ws');mock=this;}
+  addEventListener(k,fn){this.events[k]=fn;}
+  send(msg){this.sent.push(JSON.parse(msg));}
+  emit(k,data){this.events[k]?.(k==='message'?{data:JSON.stringify(data)}:data);}
+  close(){this.emit('close');}
+};
 const bundled=await build({entryPoints:['apps/web/main.ts'],bundle:true,write:false,format:'iife',plugins:[{name:'phaser-mock',setup(b){b.onResolve({filter:/^phaser$/},()=>({path:'phaser',namespace:'mock'}));b.onLoad({filter:/./,namespace:'mock'},()=>({contents:inner,loader:'js'}));}}]});
 new Function(bundled.outputFiles[0].text)();
 assert.equal(nodes.get('match-state').textContent,'交战中');
@@ -22,6 +36,7 @@ assert.equal(nodes.get('round-overlay').hidden,true);
 assert.deepEqual([0,1].map(i=>[0,1,2,3,4].map(j=>nodes.get('key-'+i+'-'+j).textContent)),[['E','D','S','F','Q'],['↑','↓','←','→','M']]);
 nodes.get('debug').onclick();
 assert.equal(nodes.get('telemetry').hidden,false);
+assert.equal(nodes.get('round-code').textContent,'ROUND 01');
 const event=(code)=>({code,preventDefault(){}});
 listeners.keydown(event('KeyE'));
 listeners.keydown(event('ArrowUp'));
@@ -43,6 +58,19 @@ assert.equal(nodes.get('score1').textContent,'1');
 nodes.get('next-round').onclick();
 assert.equal(nodes.get('round-overlay').hidden,true);
 assert.equal(nodes.get('score1').textContent,'1');
+assert.equal(nodes.get('round-code').textContent,'ROUND 04');
 nodes.get('reset').onclick();
 assert.equal(nodes.get('score1').textContent,'0');
-console.log('Offline shell and mocked UI smoke passed: draw, keys, debug, overlay, restart, score reset.');
+nodes.get('room-toggle').onclick();
+assert.equal(nodes.get('room-panel').hidden,false);
+nodes.get('create-room').onclick();mock.emit('open');
+assert.deepEqual(mock.sent.pop(),{v:1,type:'create'});
+mock.emit('message',{v:1,type:'joined',code:'ABC234',seat:0});
+assert.equal(nodes.get('share-code').value,'ABC234');
+assert.equal(nodes.get('match-state').textContent,'等待队友');
+mock.emit('message',{v:1,type:'state',game:newGame(generateMaze(100)),round:1,ready:0});
+listeners.keydown(event('KeyE'));assert.equal(mock.sent.at(-1).throttle,1);
+listeners.keyup(event('KeyE'));assert.equal(mock.sent.at(-1).throttle,0);
+nodes.get('restart').onclick();assert.equal(mock.sent.at(-1).type,'ready');
+nodes.get('leave-room').onclick();assert.equal(nodes.get('play-mode').textContent,'本地双人 · 01');
+console.log('Offline shell and mocked UI passed: draw, keys, overlay, local restart, online create, input, rematch, leave.');

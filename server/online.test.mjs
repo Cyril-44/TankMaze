@@ -1,0 +1,85 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import WebSocket from 'ws';
+import { makeServer } from './server.mjs';
+function client(base,origin=base){
+  const ws=new WebSocket(base.replace('http:','ws:')+'/ws',{origin});
+  const queue=[];
+  ws.on('message',x=>queue.push(JSON.parse(x)));
+  const wait=async(predicate)=>{
+    const until=Date.now()+2500;
+    do{
+      const i=queue.findIndex(predicate);
+      if(i>=0)return queue.splice(i,1)[0];
+      await new Promise(r=>setTimeout(r,4));
+    }while(Date.now()<until);
+    throw new Error('Timed out. Recent message types: '+queue.slice(-8).map(m=>m.type+'@'+m.round));
+  };
+  return {ws,queue,send:m=>ws.send(JSON.stringify({v:1,...m})),wait,
+    open:new Promise((resolve,reject)=>{ws.once('open',resolve);ws.once('error',reject);}),
+    close:async()=>{if(ws.readyState===WebSocket.CLOSED)return;await new Promise(r=>{ws.once('close',r);ws.close();});}};
+}
+const pause=()=>new Promise(r=>setTimeout(r,24));
+const is=(type)=>m=>m.type===type;
+const state=(round)=>m=>m.type==='state'&&m.round===round;
+const input=(seq,throttle,fire=false)=>({type:'input',seq,throttle,turn:0,fire});
+test('two real sockets: invite, capacity, authority, input expiry, 10 scored rounds and disconnect',async()=>{
+ let now=0;
+ const app=makeServer({html:'<!doctype html><title>online</title>',autoTick:false,now:()=>now});
+ await new Promise((resolve,reject)=>{app.http.once('error',reject);app.http.listen(0,'127.0.0.1',resolve);});
+ const base='http://127.0.0.1:'+app.http.address().port;
+ try {
+   assert.match(await (await fetch(base+'/?room=ABCD23')).text(),/online/);
+   assert.equal((await fetch(base+'/healthz')).status,200);
+   assert.equal((await fetch(base+'/server/server.mjs')).status,404);
+   const a=client(base),b=client(base),c=client(base);
+   await Promise.all([a.open,b.open,c.open]);
+   a.send({type:'create'});
+   const aa=await a.wait(is('joined'));await a.wait(is('waiting'));
+   assert.match(aa.code,/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
+   assert.equal(aa.seat,0);
+   b.send({type:'join',code:'short'});assert.equal((await b.wait(is('error'))).reason,'bad_code');
+   b.send({type:'join',code:aa.code});
+   assert.equal((await b.wait(is('joined'))).seat,1);
+   const initial=await a.wait(state(1));assert.deepEqual(initial,await b.wait(state(1)));
+   c.send({type:'join',code:aa.code});assert.equal((await c.wait(is('error'))).reason,'room_full');
+   c.send({type:'state',result:0});assert.equal((await c.wait(is('error'))).reason,'invalid_message');
+   a.send(input(9,2));assert.equal((await a.wait(is('error'))).reason,'invalid_input');
+   const advance=n=>{for(let i=0;i<n;i++)app.step();};
+   a.send(input(0,1)); await pause();advance(3);
+   let view=await a.wait(m=>state(1)(m)&&m.game.tick>=3);
+   assert.ok(view.game.tanks[0].x>initial.game.tanks[0].x);
+   assert.equal(view.game.tanks[1].x,initial.game.tanks[1].x);
+   const x=view.game.tanks[0].x;
+   now+=501;advance(3);view=await a.wait(m=>state(1)(m)&&m.game.tick>=6);
+   assert.equal(view.game.tanks[0].x,x);
+   let oldSeed=initial.game.map.seed;
+   for(let round=1;round<=10;round++){
+     a.send(input(round===1?1:0,0,true));await pause();advance(255);
+     const stop=m=>state(round)(m)&&m.game.result!==null;
+     const [endA,endB]=await Promise.all([a.wait(stop),b.wait(stop)]);
+     assert.equal(endA.game.result,endB.game.result);
+     assert.deepEqual(endA.game.score,endB.game.score);
+     assert.equal(endA.game.score.reduce((x,y)=>x+y,0),round);
+     if(round===10)break;
+     a.queue.length=0;b.queue.length=0;
+     a.send({type:'ready'});const ready=await b.wait(m=>state(round)(m)&&m.ready===1);assert.equal(ready.round,round);
+     b.send({type:'ready'});
+     const next=await a.wait(state(round+1));assert.deepEqual(next,await b.wait(state(round+1)));
+     assert.notDeepEqual(next.game.map.walls,endA.game.map.walls);
+     assert.notEqual(next.game.map.seed,oldSeed);
+     oldSeed=next.game.map.seed;
+   }
+   await b.close();
+   await a.wait(is('waiting'));
+   c.send({type:'join',code:aa.code});assert.equal((await c.wait(is('joined'))).seat,1);
+   const resumed=await a.wait(state(11));assert.equal(resumed.game.result,null);
+   await Promise.all([a.close(),c.close()]);
+   await pause();
+   const d=client(base);await d.open;d.send({type:'join',code:aa.code});
+   assert.equal((await d.wait(is('error'))).reason,'missing_room');await d.close();
+   const outsider=client(base,'http://example.invalid');
+   await assert.rejects(outsider.open,/403/);
+ }finally{await app.close();}
+});
+

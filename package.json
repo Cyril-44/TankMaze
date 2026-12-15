@@ -1,16 +1,20 @@
 {
   "name": "tank-trouble-local",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && node scripts/build.mjs",
     "test": "node --experimental-strip-types --test packages/core/tests/*.test.ts",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "serve": "node server/serve.mjs",
+    "serve:lan": "node server/serve.mjs --lan",
+    "test:online": "node --test server/online.test.mjs"
   },
   "dependencies": {
-    "phaser": "3.90.0"
+    "phaser": "3.90.0",
+    "ws": "8.18.3"
   },
   "devDependencies": {
     "esbuild": "0.25.12",
