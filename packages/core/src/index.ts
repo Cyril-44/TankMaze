@@ -8,7 +8,7 @@ export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boole
 export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round';x?:number;y?:number;player?:number};
 export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;score:[number,number]};
 export const HZ = 60, DT = 1/HZ;
-export const CFG = {radius:18, ballRadius:3, speed:200, reverse:152, turn:3.65, shotSpeed:310, shotTicks:10*HZ, cooldown:11, maxShots:5, wallSlide:.62, wallNear:.65};
+export const CFG = {radius:18, ballRadius:3, speed:200, reverse:152, turn:3.65, shotSpeed:310, shotTicks:10*HZ, cooldown:6, maxShots:5, wallSlide:.62, wallNear:.65};
 export const idle:Input={throttle:0,turn:0,fire:false};
 const EPS=1e-8, PAD=1e-5;
 const clamp=(x:number,l:number,h:number)=>Math.min(h,Math.max(l,x));
