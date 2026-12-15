@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {CFG,HZ,idle,makeMap,newGame,tick,type Game,type Ball,type Input} from '../src/index.ts';
-import {WEAPONS,equip,steer,type Weapon} from '../src/weapons.ts';
+import {WEAPONS,equip,steer,laserPreview,type Weapon} from '../src/weapons.ts';
 import {generateMaze} from '../src/maze.ts';
 const cmd=(fire=false,turn=0,throttle=0):Input=>({fire,turn,throttle});
 const room=(aligned=false)=>makeMap(9,4,[],[],[{x:45,y:45,angle:0},{x:225,y:aligned?45:145,angle:Math.PI}],76);
@@ -65,3 +65,29 @@ test('remote missile steers from its own player, whose tank stays still',()=>{
  assert.equal(g.tanks[0].x,x);assert.ok(g.balls[0].vy>0);
 });
 
+
+test('laser preview uses the actual reflected shot path without mutating the game',()=>{
+ const g=takes('laser');g.tanks[0].angle=Math.PI;
+ const before=structuredClone(g);
+ const coords=(line:ReturnType<typeof laserPreview>)=>line.map(({from,to})=>({from,to}));
+ const preview=coords(laserPreview(g,g.tanks[0]));
+ assert.ok(preview.length>=2);
+ assert.deepEqual(g,before);
+ step(g,1,cmd(true));assert.deepEqual(coords(g.arsenal.beams),preview);
+ assert.deepEqual(laserPreview(g,g.tanks[0]),[]);
+});
+test('active homing follows opposite openings around two maze walls',()=>{
+ const m=makeMap(5,5,[[2,0,3],[3,2,3]],[],[{x:38,y:38,angle:0},{x:342,y:38,angle:Math.PI}]);
+ const g=newGame(m);g.tick=2*HZ;
+ const b:Ball={x:100,y:45,vx:CFG.shotSpeed,vy:0,armed:false,kind:'homing',spawned:0,owner:0,life:CFG.shotTicks};
+ g.balls.push(b);
+ let below=false,above=false;
+ for(let i=0;i<9*HZ&&g.tanks[1].alive;i++){
+   step(g);
+   if(b.x>2*m.cell&&b.y>3*m.cell)below=true;
+   if(b.x>3*m.cell&&b.y<2*m.cell)above=true;
+ }
+ assert.ok(below,'missile must bypass the first wall below');
+ assert.ok(above,'missile must bypass the second wall above');
+ assert.equal(g.tanks[1].alive,false,'missile must reach the other tank');
+});

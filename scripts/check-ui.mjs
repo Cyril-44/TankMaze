@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 import {generateMaze} from '../packages/core/src/maze.ts';
 import {newGame} from '../packages/core/src/index.ts';
+import {equip,WEAPONS} from '../packages/core/src/weapons.ts';
 const html=await readFile('dist/index.html','utf8');
 assert.ok(!/<script[^>]+src=/i.test(html),'bundle should work offline');
 const ids=[...html.slice(0,html.indexOf('<script>')).matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]);
@@ -16,7 +17,8 @@ globalThis.window={addEventListener(k,fn){listeners[k]=fn;}};
 globalThis.HTMLButtonElement=class{};
 globalThis.HTMLInputElement=class{};
 globalThis.localStorage={getItem(){return null;},setItem(){}};
-const inner='const g=new Proxy({}, {get(){return (...args)=>{ if(args.some(x=>typeof x==="number"&&!Number.isFinite(x)))throw Error("nonfinite draw");return g;}}});export default {Scene:class{constructor(){this.add={graphics:()=>g};this.game={canvas:globalThis.testCanvas};}},Game:class{constructor(c){globalThis.testScene=new c.scene();globalThis.testScene.create();}},CANVAS:1,Scale:{FIT:1,CENTER_BOTH:1}}';
+globalThis.drawLog=[];
+const inner='const g=new Proxy({}, {get(_,kind){return (...args)=>{ if(kind==="lineStyle"||kind==="lineBetween")globalThis.drawLog.push([kind,...args]); if(args.some(x=>typeof x==="number"&&!Number.isFinite(x)))throw Error("nonfinite draw");return g;}}});export default {Scene:class{constructor(){this.add={graphics:()=>g};this.game={canvas:globalThis.testCanvas};}},Game:class{constructor(c){globalThis.testScene=new c.scene();globalThis.testScene.create();}},CANVAS:1,Scale:{FIT:1,CENTER_BOTH:1}}';
 globalThis.testCanvas=canvas;
 globalThis.location=new URL('http://localhost:4173');
 let mock=null;
@@ -78,6 +80,19 @@ mock.emit('message',{v:1,type:'state',game:newGame(generateMaze(100)),round:1,re
 assert.equal(nodes.get('local-controls').hidden,true);
 assert.equal(nodes.get('online-controls').hidden,false);
 assert.equal(nodes.get('remap-tip').hidden,true);
+const previewGame=newGame(generateMaze(100)), laser=WEAPONS.laser.color;
+const drawsPreview=()=>{
+ globalThis.drawLog.length=0;globalThis.testScene.draw();
+ const index=globalThis.drawLog.findIndex(op=>op[0]==='lineStyle'&&op[1]===1.5&&op[2]===laser&&op[3]===.62);
+ return index>=0&&globalThis.drawLog[index+1]?.[0]==='lineBetween'&&globalThis.drawLog[index+2]?.[0]==='lineBetween';
+};
+previewGame.tanks[1].equipment=equip('laser');
+mock.emit('message',{v:1,type:'state',game:previewGame,round:1,ready:0});
+assert.equal(drawsPreview(),false,'no opponent preview in an online game');
+previewGame.tanks[0].equipment=equip('laser');
+mock.emit('message',{v:1,type:'state',game:previewGame,round:1,ready:0});
+assert.equal(drawsPreview(),true,'local weapon uses successive dashed draws');
+
 const count=mock.sent.length;
 listeners.keydown(event('KeyE'));listeners.keydown(event('KeyQ'));
 assert.equal(mock.sent.length,count);

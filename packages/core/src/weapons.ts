@@ -1,3 +1,4 @@
+import {chasePoint} from './maze-route.ts';
 import {CFG, DT, HZ, advance, circleTime, firstWall, type Ball, type Game, type Input, type Tank, type V} from './index.ts';
 
 export const WEAPONS = {
@@ -81,7 +82,8 @@ function explode(g:Game,p:V,owner:number,count:number){
   }
 }
 export function explodeFrag(g:Game,p:Ball){explode(g,p,p.owner,16);}
-function beam(g:Game,t:Tank,pierce:boolean,killed:Set<number>){
+function traceBeam(g:Game,t:Tank,pierce:boolean){
+  const victims=new Set<number>(), segments:Beam[]=[];
   const face=norm(t.angle),p={x:t.x,y:t.y};
   const color=pierce?WEAPONS.deathRay.color:WEAPONS.laser.color;
   let remaining=pierce?Math.hypot(g.map.width,g.map.height):g.map.cell*70/50*8;
@@ -94,17 +96,26 @@ function beam(g:Game,t:Tank,pierce:boolean,killed:Set<number>){
       if(!u.alive||(u.id===t.id&&bounce===0))continue;
       const s=circleTime(p,d,u,CFG.radius);
       if(s!==null&&s<=fraction){
-        if(pierce)killed.add(u.id);
+        if(pierce)victims.add(u.id);
         else {victim=u;fraction=s;}
       }
     }
     const from={...p};advance(p,d,fraction);
-    g.arsenal.beams.push({from,to:{...p},color,until:g.tick+frames(pierce?30:8)});
-    if(victim){killed.add(victim.id);break;}
+    segments.push({from,to:{...p},color,until:g.tick+frames(pierce?30:8)});
+    if(victim){victims.add(victim.id);break;}
     if(!hit||pierce)break;
     const a=2*(dir.x*hit.n.x+dir.y*hit.n.y);
     dir={x:dir.x-a*hit.n.x,y:dir.y-a*hit.n.y};advance(p,hit.n,1e-4);remaining*=1-fraction;
   }
+  return {segments,victims};
+}
+export function laserPreview(g:Game,t:Tank):Beam[]{
+  return !t.alive||t.equipment?.kind!=='laser'||g.result!==null?[]:traceBeam(g,t,false).segments;
+}
+function beam(g:Game,t:Tank,pierce:boolean,killed:Set<number>){
+  const {segments,victims}=traceBeam(g,t,pierce);
+  g.arsenal.beams.push(...segments);
+  for(const id of victims)killed.add(id);
 }
 function launch(g:Game,p:Tank,kind:Projectile,heading?:number){g.balls.push(makeShot(g,p,kind,heading));}
 export function useEquipment(g:Game,p:Tank,cmd:Input,killed:Set<number>){
@@ -156,7 +167,14 @@ export function steer(g:Game,b:Ball,inputs:readonly Input[]){
   const heading=Math.atan2(b.vy,b.vx);
   if(b.kind==='homing'&&g.tick-(b.spawned??0)>=frames(50)){
     const t=g.tanks.find(t=>t.alive&&t.id!==b.owner);
-    if(t)turn=clamp(delta(Math.atan2(t.y-b.y,t.x-b.x),heading),3.2*DT);
+    const aim=t&&chasePoint(g.map,b,t);
+    if(aim){
+      const desired=Math.atan2(aim.y-b.y,aim.x-b.x),diff=delta(desired,heading);
+      turn=clamp(diff,7*DT);
+      const speed=Math.hypot(b.vx,b.vy),next=norm(heading+turn);
+      // At a wall, bank toward the clear waypoint instead of rebounding into the same wall.
+      if(firstWall(b,{x:next.x*speed*DT*4,y:next.y*speed*DT*4},CFG.ballRadius,g.map.walls))turn=diff;
+    }
   }else if(b.kind==='remote'&&g.tanks[b.owner]?.alive){
     turn=clamp(inputs[b.owner]?.turn??0,1)*(15*Math.PI/180*25)*DT;
   }

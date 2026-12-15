@@ -1,4 +1,4 @@
-import {WEAPONS,weaponStatus} from '../../packages/core/src/weapons';
+import {WEAPONS,weaponStatus,laserPreview} from '../../packages/core/src/weapons';
 import Phaser from 'phaser';
 import {newGame,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
 import {RoomLink,type HostMessage} from './room';
@@ -219,6 +219,17 @@ class Arena extends Phaser.Scene{
       a.fillStyle(0x34372c).fillCircle(m.x,m.y,6);
       a.lineStyle(1,0x697a47).strokeCircle(m.x,m.y,8);
       if(g.tick%22<13)a.fillStyle(m.blastAt===null?(m.armed?0x88a94e:0x8e7650):0xe95937).fillCircle(m.x,m.y,2.5);
+    }
+    for(const tank of g.tanks){
+      if(mySeat!==null&&mySeat!==tank.id)continue;
+      for(const {from,to,color} of laserPreview(g,tank)){
+        const dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy);
+        a.lineStyle(1.5,color,.62);
+        for(let i=0;i<len;i+=11){
+          const f=i/len,t=Math.min(i+6,len)/len;
+          a.lineBetween(from.x+dx*f,from.y+dy*f,from.x+dx*t,from.y+dy*t);
+        }
+      }
     }
     for(const beam of g.arsenal.beams){
       const opacity=Math.min(1,(beam.until-g.tick)/13);

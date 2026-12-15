@@ -11,8 +11,14 @@ const app=makeServer({html});
 app.http.on('error',e=>{console.error('无法启动：'+e.message);process.exit(1);});
 app.http.listen(port,lan?'0.0.0.0':'127.0.0.1',()=>{
   console.log('本机：http://localhost:'+port);
-  if(lan)for(const group of Object.values(networkInterfaces()))for(const n of group??[]){
-    if(n.family==='IPv4'&&!n.internal)console.log('局域网候选：http://'+n.address+':'+port);
+  if(lan){
+    try {
+      for(const group of Object.values(networkInterfaces()))for(const n of group??[]){
+        if(n.family==='IPv4'&&!n.internal)console.log('局域网候选：http://'+n.address+':'+port);
+      }
+    }catch{
+      console.warn('无法自动列出网卡地址，服务器已启动。可在系统网络设置手动查看局域网 IPv4。');
+    }
   }
 });
 for(const s of ['SIGINT','SIGTERM'])process.once(s,async()=>{await app.close();process.exit();});
