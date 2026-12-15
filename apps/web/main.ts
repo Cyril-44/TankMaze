@@ -4,10 +4,10 @@ const $=<T extends HTMLElement=HTMLElement>(s:string)=>document.querySelector(s)
 const colors=[0x51b68c,0xf18860];
 const shades=[0x23745b,0xb64d33];
 const names=['薄荷','珊瑚'];
-const layouts=[['KeyW','KeyS','KeyA','KeyD','KeyQ'],['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter']];
+const layouts=[['KeyE','KeyD','KeyS','KeyF','KeyQ'],['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyM']];
 const down=new Set<string>();
 const fmt=(s:string)=>({ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Enter:'Enter',Space:'Space'}[s]??s.replace('Key','').replace('Digit',''));
-try{const v=JSON.parse(localStorage.getItem('tank-layout')??'null');if(Array.isArray(v)&&v.length===2&&v.every(a=>Array.isArray(a)&&a.length===5&&a.every(s=>typeof s==='string'))&&new Set(v.flat()).size===10&&v.flat().every(k=>!['KeyR','Backquote','Escape','Tab'].includes(k))) layouts.splice(0,2,...v);}catch{}
+try{const v=JSON.parse(localStorage.getItem('tank-layout-v2')??'null');if(Array.isArray(v)&&v.length===2&&v.every(a=>Array.isArray(a)&&a.length===5&&a.every(s=>typeof s==='string'))&&new Set(v.flat()).size===10&&v.flat().every(k=>!['KeyR','Backquote','Escape','Tab'].includes(k))) layouts.splice(0,2,...v);}catch{}
 let binding:[number,number]|null=null;
 let gameState=newGame(), debug=false, audio:AudioContext|null=null, muted=true;
 const clock=new FixedClock();
@@ -36,7 +36,7 @@ window.addEventListener('keydown',e=>{
     e.preventDefault();const [i,j]=binding;
     if(!['KeyR','Backquote','Escape','Unidentified'].includes(e.code)&&!/^(Shift|Alt|Meta|Control)/.test(e.code)&&!layouts.some((row,k)=>row.some((key,l)=>key===e.code&&(i!==k||j!==l)))){
       layouts[i][j]=e.code;
-      try{localStorage.setItem('tank-layout',JSON.stringify(layouts));}catch{}
+      try{localStorage.setItem('tank-layout-v2',JSON.stringify(layouts));}catch{}
     }
     binding=null;controls();return;
   }
