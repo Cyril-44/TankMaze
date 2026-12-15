@@ -123,3 +123,13 @@ test('a tank already pointed away from the shot line can dodge a shot from 48 un
  assert.equal(scenario(CFG.shotSpeed,1),true,'v0.1.4 speed pair');
  assert.equal(scenario(CFG.shotSpeed,0),false,'standing still still gets hit');
 });
+test('held fire fires every 11 simulation steps up to the unchanged five-shot cap',()=>{
+ const m=makeMap(30,6,[],[],[{x:38,y:38,angle:0},{x:510,y:170,angle:Math.PI}]);
+ const g=newGame(m), fired:number[]=[];
+ for(let i=0;i<70;i++){
+   tick(g,[moves(0,0,true),idle]);
+   if(g.events.some(e=>e.kind==='fire'))fired.push(g.tick);
+ }
+ assert.deepEqual(fired,[1,12,23,34,45]);
+ assert.equal(g.balls.length,5);
+});
