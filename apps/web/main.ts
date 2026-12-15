@@ -7,7 +7,8 @@ const $=<T extends HTMLElement=HTMLElement>(s:string)=>document.querySelector(s)
 const colors=[0x51b68c,0xf18860];
 const shades=[0x23745b,0xb64d33];
 const names=['薄荷','珊瑚'];
-const layouts=[['KeyE','KeyD','KeyS','KeyF','KeyQ'],['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyM']];
+const onlineKeys=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyM'] as const;
+const layouts=[['KeyE','KeyD','KeyS','KeyF','KeyQ'],[...onlineKeys]] as string[][];
 const down=new Set<string>();
 const fmt=(s:string)=>({ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Enter:'Enter',Space:'Space'}[s]??s.replace('Key','').replace('Digit',''));
 try{const v=JSON.parse(localStorage.getItem('tank-layout-v2')??'null');if(Array.isArray(v)&&v.length===2&&v.every(a=>Array.isArray(a)&&a.length===5&&a.every(s=>typeof s==='string'))&&new Set(v.flat()).size===10&&v.flat().every(k=>!['KeyR','Backquote','Escape','Tab'].includes(k))) layouts.splice(0,2,...v);}catch{}
@@ -50,6 +51,9 @@ function lobbyButtons(){
   $('#room-code-box').hidden=!roomCode;
   $<HTMLInputElement>('#share-code').value=roomCode;
   $('#reset').toggleAttribute('disabled',mySeat!==null);
+  $('#local-controls').hidden=mySeat!==null;
+  $('#online-controls').hidden=mySeat===null;
+  $('#remap-tip').hidden=mySeat!==null;
   $('#restart').textContent=mySeat!==null?'准备新回合 · R':'新回合 · R';
   $('#play-mode').textContent=mySeat===null?'本地双人 · 01':'邀请码联机 · '+(mySeat+1)+'P';
 }
@@ -64,7 +68,7 @@ function netMessage(m:HostMessage){
   if(m.type==='error'){status(messages[m.reason]??'操作没成功，请重试。');if(mySeat===null){const old=link;leaveOnline();old?.close();}return;}
   if(m.type==='joined'){
     localScore=[...gameState.score];
-    roomCode=m.code;mySeat=m.seat;remoteWaiting=true;marks.length=0;down.clear();clock.reset();lobbyButtons();ui();
+    roomCode=m.code;mySeat=m.seat;remoteWaiting=true;marks.length=0;down.clear();binding=null;controls();clock.reset();lobbyButtons();ui();
     status('你是 '+names[m.seat]+'。把邀请码发给队友。');return;
   }
   if(m.type==='waiting'){
@@ -92,13 +96,14 @@ function openRoom(create:boolean){
 }
 function sendLocalInput(now:number,force=false){
   if(mySeat===null||remoteWaiting||!link)return;
-  // Either local key set controls this browser's only authorized seat.
-  const a=read(mySeat),b=read(1-mySeat),cmd={throttle:a.throttle||b.throttle,turn:a.turn||b.turn,fire:a.fire||b.fire};
+  // Both online seats use identical controls, independent of local remaps.
+  const cmd=readKeys(onlineKeys);
   const key=[cmd.throttle,cmd.turn,cmd.fire].join('/');
   if(force||key!==lastInput||now-sendAt>=100){link.input(cmd);lastInput=key;sendAt=now;}
 }
 function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String(debug));$('#telemetry').hidden=!debug;}
-function read(i:number):Input{const k=layouts[i];return {throttle:+down.has(k[0])-+down.has(k[1]),turn:+down.has(k[3])-+down.has(k[2]),fire:down.has(k[4])};}
+function readKeys(k:readonly string[]):Input{return {throttle:+down.has(k[0])-+down.has(k[1]),turn:+down.has(k[3])-+down.has(k[2]),fire:down.has(k[4])};}
+function read(i:number):Input{return readKeys(layouts[i]);}
 window.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.metaKey||e.altKey||e.target instanceof HTMLInputElement)return;
   if(binding){
@@ -112,10 +117,11 @@ window.addEventListener('keydown',e=>{
     binding=null;controls();return;
   }
   if(e.target instanceof HTMLButtonElement&&(e.code==='Enter'||e.code==='Space'))return;
-  if(e.code==='KeyR'||e.code==='Backquote'||layouts.some(row=>row.includes(e.code)))e.preventDefault();
+  const playable=(mySeat===null?layouts.flat():onlineKeys as readonly string[]).includes(e.code);
+  if(e.code==='KeyR'||e.code==='Backquote'||playable)e.preventDefault();
   if(!e.repeat&&e.code==='KeyR'){restart();return;}
   if(!e.repeat&&e.code==='Backquote'){flipDebug();return;}
-  down.add(e.code);sendLocalInput(performance.now());
+  if(playable){down.add(e.code);sendLocalInput(performance.now());}
 });
 window.addEventListener('keyup',e=>{down.delete(e.code);sendLocalInput(performance.now());});
 window.addEventListener('blur',()=>{down.clear();sendLocalInput(performance.now(),true);clock.reset();binding=null;controls();});
