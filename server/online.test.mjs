@@ -28,7 +28,7 @@ test('two real sockets: invite, capacity, authority, input expiry, 10 scored rou
  let now=0;
  let mapNo=0;
  const selectMap=()=>{const m=++mapNo;return {...makeMap(5+m%4,4+m%3,[],[[1,2,1]],[
-   {x:38,y:38,angle:0},{x:270,y:38,angle:Math.PI}]),seed:m};};
+   {x:38,y:38,angle:0},{x:270,y:38,angle:Math.PI}]),seed:m,classic:true};};
  const app=makeServer({selectMap,html:'<!doctype html><title>online</title>',autoTick:false,now:()=>now});
  await new Promise((resolve,reject)=>{app.http.once('error',reject);app.http.listen(0,'127.0.0.1',resolve);});
  const base='http://127.0.0.1:'+app.http.address().port;

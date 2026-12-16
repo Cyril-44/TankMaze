@@ -1,10 +1,11 @@
 import {PracticeBot} from '../../packages/core/src/bot';
 import {TANK_HULL,TANK_TREADS,TANK_SOLID,tankCorners} from '../../packages/core/src/tank-shape';
-import {WEAPONS,weaponStatus,laserPreview} from '../../packages/core/src/weapons';
+import {CLASSIC_BODY,classicWallPoints,turretShapes,worldPoint} from '../../packages/core/src/classic-geometry';
+import {WEAPONS,weaponStatus,laserPreview,crateScale,deathRayRadius} from '../../packages/core/src/weapons';
 import Phaser from 'phaser';
 import {CLASSIC_SOUND} from './classic-sound';
 import {CRATE_ICONS} from './crate-icons';
-import {newGame,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
+import {newGame,newClassicRound,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
 import {RoomLink,type HostMessage} from './room';
 import {nextMaze} from '../../packages/core/src/maze';
 const randomSeed=()=>globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
@@ -69,7 +70,7 @@ function restart(clear=false){
     if(!remoteWaiting&&!clear){down.clear();sendLocalInput(performance.now(),true);link?.ready();}
     return;
   }
-  roundPause=0;round=clear?1:round+1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,clear?[0,0]:gameState.score);bot=offlineMode==='solo'?new PracticeBot():null;clock.reset();down.clear();marks.length=0;ui();
+  roundPause=0;round=clear?1:round+1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=clear?newGame(arenaMap,[0,0],offlineMode==='solo'):newClassicRound(arenaMap,gameState,offlineMode==='solo');bot=offlineMode==='solo'?new PracticeBot():null;clock.reset();down.clear();marks.length=0;ui();
 }
 function status(text:string){$('#room-status').textContent=text;}
 function lobbyButtons(){
@@ -167,7 +168,7 @@ function selectMode(mode:OfflineMode){
   if(mode!==offlineMode){
     modeScores[offlineMode]=[...gameState.score];
     offlineMode=mode;
-    roundPause=0;round=1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,modeScores[mode]);
+    roundPause=0;round=1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,modeScores[mode],mode==='solo');
     bot=mode==='solo'?new PracticeBot():null;
     down.clear();binding=null;clock.reset();marks.length=0;controls();ui();
   }
@@ -220,6 +221,7 @@ class Arena extends Phaser.Scene{
   private art!:Phaser.GameObjects.Graphics;
   private crateSprites:Phaser.GameObjects.Image[]=[];
   private size='';
+  private shakeMark:typeof marks[number]|null=null;
   private smokeTick=-1;
   private smokeRound='';
   private smoke:{x:number;y:number;vx:number;vy:number;born:number;color:number;phase:number}[]=[];
@@ -262,6 +264,13 @@ class Arena extends Phaser.Scene{
       this.size=size;
     }
     a.clear();
+    if(g.map.classic){
+      let recent:typeof marks[number]|undefined;for(let i=marks.length-1;i>=0;i--)if(marks[i].kind==='hit'||marks[i].kind==='blast'){recent=marks[i];break;}
+      if(recent&&recent!==this.shakeMark&&!(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)){
+        this.shakeMark=recent;
+        this.cameras.main.shake(210,.009,true);
+      }else if(!recent)this.shakeMark=null;
+    }
     const floor=this.floor;
     floor.clear().fillStyle(0xf4ead0).fillRect(0,0,w,h);
     for(let y=0;y<h;y+=cell)for(let x=0;x<w;x+=cell){
@@ -280,11 +289,15 @@ class Arena extends Phaser.Scene{
       const c=g.arsenal.crates[i];
       const icon=this.crateSprites[i]??(this.crateSprites[i]=this.add.image(0,0,'crate-'+c.kind).setDepth(1));
       icon.setVisible(!!c);
-      if(c)icon.setPosition(c.x,c.y).setTexture('crate-'+c.kind).setDisplaySize(.40*cell,.40*cell);
+      if(c){
+        const size=(g.map.classic ? .30 : .40)*cell*crateScale(c,g.tick);
+        icon.setPosition(c.x,c.y).setRotation(c.angle??0).setTexture('crate-'+c.kind).setDisplaySize(size,size);
+      }
     }
     for(const m of g.arsenal.mines){
-      const visible=m.armed||g.tick<m.landAt;
-      const opacity=visible?1:.28;
+      const opacity=g.map.classic?(m.armed?Math.min(1,.16+.084*(g.tick-(m.armedAt??g.tick))):
+        Math.max(0,1-Math.max(0,g.tick-m.landAt)/24)):(m.armed||g.tick<m.landAt?1:.28);
+      if(opacity<=0)continue;
       a.fillStyle(0x34372c,opacity).fillCircle(m.x,m.y,7);
       a.lineStyle(1,colors[m.owner],opacity).strokeCircle(m.x,m.y,8);
       a.fillStyle(m.blastAt===null?(m.armed?0x8bac66:0xceb981):0xeb4c32,opacity)
@@ -304,9 +317,10 @@ class Arena extends Phaser.Scene{
     for(const beam of g.arsenal.beams){
       const death=beam.kind==='deathRay', opacity=Math.min(1,(beam.until-g.tick)/(death?33:12));
       const color=beam.owner===undefined?beam.color:colors[beam.owner];
-      a.lineStyle(death?12:5,color,.32*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
-      a.lineStyle(death?6:2.8,color,.95*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
-      a.lineStyle(death?2.5:1.15,0xffffff,.85*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+      const width=death?deathRayRadius(g,beam)*2:2.8;
+      a.lineStyle(width*1.9,color,.32*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+      a.lineStyle(width,color,.95*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+      a.lineStyle(width*.41,0xffffff,.85*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
     }
     for(const p of g.tanks){
       if(!p.alive)continue;
@@ -321,7 +335,13 @@ class Arena extends Phaser.Scene{
         for(const k of [-13,-7,-1,5,11])rect(k,tread.y,1.5,5,0x53564b);
       }
       a.fillStyle(0x29352c).fillPoints(tankCorners(p,TANK_HULL),true);rect(-3,0,26,17,shades[p.id]);rect(-3,-2.8,23,8,colors[p.id]);
-      rect(11,0,22,7,0x273029);rect(12,-.65,18,3.8,colors[p.id]);
+      if(g.map.classic){
+        for(const poly of turretShapes(p.turret??'bullet')){
+          const points=poly.map(([x,y])=>worldPoint(p,x,y));
+          a.fillStyle(shades[p.id]).fillPoints(points,true);
+          a.lineStyle(.9,0x273029).strokePoints(points,true);
+        }
+      }else{rect(11,0,22,7,0x273029);rect(12,-.65,18,3.8,colors[p.id]);}
       a.fillStyle(0x2d342a).fillCircle(p.x-.6,p.y,7.1);
       a.fillStyle(colors[p.id]).fillCircle(p.x-.8,p.y-.6,5);
       if(p.equipment)a.lineStyle(1.5,WEAPONS[p.equipment.kind].color,.8).strokeCircle(p.x,p.y,20);
@@ -330,7 +350,12 @@ class Arena extends Phaser.Scene{
         a.fillStyle(colors[p.id],.45).fillCircle(x,y,r);
         a.fillStyle(0xffffff,.9).fillCircle(x,y,r*.55);
       }
-      if(debug)for(const part of TANK_SOLID)a.lineStyle(1,0xfff4ae,1).strokePoints(tankCorners(p,part),true);
+      if(debug){
+        for(const part of g.map.classic?[CLASSIC_BODY]:TANK_SOLID)a.lineStyle(1,0xfff4ae,1).strokePoints(tankCorners(p,part),true);
+        if(g.map.classic)for(const [x,y] of classicWallPoints(p.turret??'bullet')){
+          const v=worldPoint(p,x,y);a.fillStyle(0xfff4ae).fillCircle(v.x,v.y,1.3);
+        }
+      }
     }
     this.smokeTrail(g);
     for(const b of g.balls){
@@ -361,7 +386,18 @@ class Arena extends Phaser.Scene{
     }
     for(const m of marks){
       const age=24-m.frames;
-      if(m.kind==='skid'){
+      if(g.map.classic&&(m.kind==='hit'||m.kind==='blast')){
+        for(let i=0;i<8;i++){
+          const k=i+1, direction=k*2.4+m.x*.08+m.y*.033, d=4+age*(.55+(k%3)*.37);
+          const x=m.x+Math.cos(direction)*d,y=m.y+Math.sin(direction)*d;
+          a.fillStyle(k%2?0x816b58:0x41433a,Math.max(0,(24-age)/24)*.7)
+            .fillCircle(x,y,1.3+(k%3)*.7);
+        }
+        for(let i=0;i<6;i++){
+          const direction=i*2.4+m.y*.08,d=3+age*(.24+(i%3)*.2);
+          a.fillStyle(0x81786c,.28*(24-age)/24).fillCircle(m.x+Math.cos(direction)*d,m.y+Math.sin(direction)*d,3+age*.3);
+        }
+      }else if(m.kind==='skid'){
         const fade=Math.max(0,1-age/18);
         for(let i=0;i<4;i++){
           const direction=(i+1)*1.6+m.x*.08+m.y*.033,len=1+age*.35;

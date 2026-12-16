@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {movedTank} from '../src/index.ts';
 import {generateMaze,nextMaze,layoutKey} from '../src/maze.ts';
-test('256 random mazes connect all cells, allow both starts, and have optional paths',()=>{
- const signatures=new Set<string>(), dimensions=new Set<string>(), startAngles=new Set<number>();
+test('256 random mazes share a playable connected component and keep the other areas intact',()=>{
+ const signatures=new Set<string>(), dimensions=new Set<string>(), startAngles=new Set<number>(); let disconnected=0;
  for(let seed=0;seed<256;seed++){
    const m=generateMaze(seed), c=m.cell, [p0,p1]=m.spawns;
    const at=(x:number,y:number)=>x+','+y;
@@ -25,16 +25,19 @@ test('256 random mazes connect all cells, allow both starts, and have optional p
    const cols=m.width/c, rows=m.height/c;
    assert.ok(cols>=4&&cols<=12&&rows>=4&&rows<=10);
    dimensions.add(cols+'×'+rows);
-   assert.equal(reachable.size,cols*rows);
+   assert.equal(reachable.size,m.playableCells!.length);
+   assert.ok(reachable.size>=4);
+   if(reachable.size<cols*rows)disconnected++;
+   for(const i of m.playableCells!)assert.ok(reachable.has(at((i%cols+.5)*c,(Math.floor(i/cols)+.5)*c)));
    assert.ok(reachable.has(at(p1.x,p1.y)));
    assert.notEqual(at(p0.x,p0.y),at(p1.x,p1.y));
    startAngles.add(p0.angle);
    assert.ok(Math.abs(p0.angle/(Math.PI/18)-Math.round(p0.angle/(Math.PI/18)))<1e-8);
    const possible=(cols-1)*rows+(rows-1)*cols;
-   assert.ok(links/2>cols*rows-1&&links/2<possible);
+   assert.ok(links/2>=reachable.size-1&&links/2<=possible);
    signatures.add(layoutKey(m));
  }
- assert.equal(signatures.size,256);assert.equal(startAngles.size,36);
+ assert.equal(signatures.size,256);assert.ok(disconnected>0);assert.equal(startAngles.size,36);
  assert.ok(dimensions.size>=50&&dimensions.has('4×4')&&dimensions.has('12×10'));
 });
 test('a seed is reproducible, but consecutive rounds reject the same wall layout',()=>{

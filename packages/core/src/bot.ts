@@ -1,5 +1,6 @@
 import {CFG,DT,HZ,advance,driveTank,firstWall,fly,idle,projectileRadius,stepProjectile,type Ball,type Game,type Input,type Spawn,type Tank,type V} from './index.ts';
 import {chasePoint,nextMazeCell,nearbyMazeRoutes} from './maze-route.ts';
+import {flashStep} from './classic-motion.ts';
 import {tankHitTime} from './tank-shape.ts';
 import {GATLING_SPREAD,hasNormalShotSlot,immobilized,laserPlan,makeShot} from './weapons.ts';
 
@@ -106,17 +107,22 @@ export function safeToLaunch(g:Game,me:Tank,enemy:Tank,move:Input,kind?:Ball['ki
     const ball=makeShot(scratch,me,kind,me.angle+angle);
     // A clipped muzzle is too close to reliably clear the first bounce.
     if(dist(ball,me)<CFG.muzzle-1e-4)return false;
+    if(g.map.classic&&firstWall(me,vec(me,ball),.01,g.map.walls))return false;
     let driven:Tank=me;
     const stationary={...me};
     for(let n=0;n<60;n++){
       if(n>0)driven={...driven,...driveTank(driven,n<REPLAN?move:idle,g.map,enemy)};
       const before={...ball};
-      if(fly(ball,g.map,[driven],[])===me.id)return false;
+      const scratchTick={...scratch,tick:g.tick+n+1};
+      if((g.map.classic?stepProjectile(scratchTick,ball,[idle,idle],[driven],[]):fly(ball,g.map,[driven],[]))===me.id)return false;
       if(n<45){
         let tooClose=false;
-        if(fly(before,g.map,[stationary],[],(from,to,armed)=>{
+        const inspect=(from:V,to:V,armed:boolean)=>{
           if(n<25&&armed&&tankHitTime(from,vec(from,to),projectileRadius(ball)+2.2,stationary)!==null)tooClose=true;
-        })===me.id||tooClose)return false;
+        };
+        const hit=g.map.classic?stepProjectile(scratchTick,before,[idle,idle],[stationary],[],inspect):
+          fly(before,g.map,[stationary],[],inspect);
+        if(hit===me.id||tooClose)return false;
       }
       if(ball.life<0)break;
     }
@@ -224,7 +230,7 @@ export class PracticeBot {
       return {throttle:0,turn:Math.abs(turn)<.052?0:Math.sign(turn),fire:false};
     }
     if(immobilized(g,me))return idle;
-    const capped=!me.equipment&&!hasNormalShotSlot(g,me.id)&&!g.balls.some(b=>b.owner===me.id&&b.kind==='frag');
+    const capped=me.equipment?.kind==='homing'&&!me.equipment.ammo||!me.equipment&&!hasNormalShotSlot(g,me.id)&&!g.balls.some(b=>b.owner===me.id&&b.kind==='frag');
     const defend=enemy.alive&&capped;
     if(this.defensive!==defend){
       this.defensive=defend;this.next=g.tick;this.waypoint=null;this.stuck=0;this.escapeUntil=0;
@@ -236,7 +242,7 @@ export class PracticeBot {
     }
     const gatling=me.equipment?.kind==='gatling';
     const turn=this.aim!==null&&err(me.angle,this.aim)<TURN*.56?0:this.command.turn;
-    const mayFire=this.waitingFire&&(gatling||me.triggerReleased&&g.tick>=this.nextFire);
+    const mayFire=(!g.map.classic||flashStep(g.tick+1))&&this.waitingFire&&(gatling||me.triggerReleased&&g.tick>=this.nextFire);
     const move={...this.command,turn};
     const evade=emergencyMove(g,me,enemy,move);
     if(evade){this.next=g.tick+1;return evade;}

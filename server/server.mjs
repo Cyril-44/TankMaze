@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { randomInt, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer, WebSocket } from 'ws';
-import { CFG, DT, idle, newGame, tick } from '../packages/core/src/index.ts';
+import { CFG, DT, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
 import { nextMaze } from '../packages/core/src/maze.ts';
 
 const V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -46,7 +46,7 @@ export function makeServer({html,autoTick=true,now=()=>performance.now(),selectM
   function start(r){
     const map=selectMap(seed(),r.game?.map);
     r.nextRoundAt=null;
-    r.game=newGame(map,r.score);r.events=[];r.round++;r.ready.clear();
+    r.game=r.game?newClassicRound(map,r.game):newGame(map,r.score);r.events=[];r.round++;r.ready.clear();
     for(const s of r.seats)if(s)s.input=zero();
     state(r);
   }

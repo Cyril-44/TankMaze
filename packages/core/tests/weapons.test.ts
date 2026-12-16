@@ -12,9 +12,9 @@ test('classic seven pickups are deterministically generated and limited to three
  assert.equal(Object.keys(WEAPONS).length,7);
  const a=newGame(generateMaze(81)), b=newGame(generateMaze(81));
  assert.ok(a.arsenal.nextCrate>=14*HZ&&a.arsenal.nextCrate<22*HZ);
- for(let i=0;i<5;i++){a.arsenal.nextCrate=a.tick+1;b.arsenal.nextCrate=b.tick+1;step(a);step(b);}
+ for(let i=0;i<50;i++){a.arsenal.nextCrate=a.tick+1;b.arsenal.nextCrate=b.tick+1;step(a,3);step(b,3);}
  assert.equal(a.arsenal.crates.length,3);assert.deepEqual(a.arsenal,b.arsenal);
- const c=a.arsenal.crates[0];Object.assign(a.tanks[0],{x:c.x,y:c.y});step(a);
+ const c=a.arsenal.crates[0];Object.assign(a.tanks[0],{x:c.x,y:c.y});step(a,3);
  assert.equal(a.tanks[0].equipment?.kind,c.kind);assert.equal(a.arsenal.crates.length,2);
 });
 test('laser reflects and can hit its shooter after a bounce',()=>{

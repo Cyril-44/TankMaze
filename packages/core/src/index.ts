@@ -1,13 +1,15 @@
 import {driveShape,tankHitTime} from './tank-shape.ts';
+import {classicAdvance,driveClassic,flashStep} from './classic-motion.ts';
+import type {TurretMode} from './classic-geometry.ts';
 export {movedTank} from './tank-shape.ts';
-import {beginEquipmentTick,collectEquipment,explodeFrag,HOMING_SUBSTEPS,homingAim,nudgeHoming,immobilized,newArsenal,steer,updateMines,updateRays,useEquipment,type Arsenal,type Equipment,type Projectile} from './weapons.ts';
+import {beginEquipmentTick,collectEquipment,explodeFrag,HOMING_SUBSTEPS,homingAim,nudgeHoming,immobilized,newArsenal,steer,syncTurret,updateMines,updateRays,useEquipment,type Arsenal,type Equipment,type Projectile} from './weapons.ts';
 export type V = {x:number;y:number};
 export type Rect = {x:number;y:number;w:number;h:number};
-export type Spawn = V & {angle:number};
-export type MapData = {width:number;height:number;cell:number;walls:Rect[];spawns:[Spawn,Spawn]};
+export type Spawn = V & {angle:number;turret?:TurretMode};
+export type MapData = {width:number;height:number;cell:number;walls:Rect[];spawns:[Spawn,Spawn];classic?:boolean;playableCells?:number[]};
 export type Input = {throttle:number;turn:number;fire:boolean};
 export type Tank = Spawn & {id:number;alive:boolean;triggerReleased:boolean;equipment:Equipment|null};
-export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean;kind?:Projectile;spawned?:number;homeFrame?:number;homeTarget?:number;homePoint?:V;controlAngle?:number};
+export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean;kind?:Projectile;spawned?:number;homeFrame?:number;homeTarget?:number;homePoint?:V;controlAngle?:number;classicAge?:number};
 export type SoundCue='cannon'|'laser'|'frag'|'gatling'|'gatlingUp'|'gatlingDown'|'homing'|'homeLock'|'deathCharge'|'deathRay'|'mineArm'|'mineLand'|'mineFuse'|'pickup'|'crate'|'blast'|'hit'|'remote'|'bounceA'|'bounceB';
 export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round'|'pickup'|'blast'|'skid'|'sound';x?:number;y?:number;player?:number;owner?:number;sound?:SoundCue};
 export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;settleAt:number|null;arsenal:Arsenal;score:[number,number]};
@@ -38,8 +40,13 @@ export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:n
   ]};
 }
 export const DEMO=makeMap(8,6,[[2,0,2],[4,1,2],[6,0,2],[1,3,2],[3,4,2],[5,4,2],[7,3,2]],[[2,2,1],[5,2,1],[1,3,2],[5,3,2],[3,4,1]], [{x:38,y:38,angle:0},{x:570,y:418,angle:Math.PI}]);
-export function newGame(map=DEMO,score:[number,number]=[0,0]):Game{
-  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true,equipment:null})),balls:[],events:[],result:null,settleAt:null,arsenal:newArsenal((map as {seed?:number}).seed),score:[...score]};
+export function newGame(map=DEMO,score:[number,number]=[0,0],solo=false):Game{
+  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true,equipment:null})),balls:[],events:[],result:null,settleAt:null,arsenal:newArsenal((map as {seed?:number}).seed,solo),score:[...score]};
+}
+export function newClassicRound(map:MapData,previous:Game,solo=false){
+  const next=newGame(map,previous.score,solo);
+  if(map.classic&&previous.map.classic)next.arsenal.nextCrate=Math.max(1,previous.arsenal.nextCrate-previous.tick);
+  return next;
 }
 type Hit={t:number;n:V};
 export function circleTime(p:V,d:V,c:V,r:number){
@@ -113,6 +120,16 @@ export function fly(ball:Ball,map:MapData,targets:Tank[],events:GameEvent[],path
   return null;
 }
 export function stepProjectile(g:Game,b:Ball,inputs:readonly Input[],targets:Tank[],events:GameEvent[],path?:(from:V,to:V,armed:boolean)=>void){
+  if(g.map.classic){
+    if(!flashStep(g.tick))return null;
+    b.classicAge=(b.classicAge??0)+1;
+    if(b.classicAge>(b.kind==='gatling'?125:b.kind==='shard'?750:250))return 'expire';
+    b.life=Math.max(0,b.life-Math.round(HZ/REFERENCE_FPS));
+    if(b.kind==='remote')steer(g,b,inputs,1/REFERENCE_FPS);
+    const aim=b.kind==='homing'?homingAim(g,b):null;
+    const interval=b.kind==='homing'||b.kind==='remote'?5:7;
+    return classicAdvance(b,g.map,targets,events,interval,path,aim?()=>nudgeHoming(g,b,aim,1/(REFERENCE_FPS*interval)):undefined);
+  }
   if(b.kind!=='homing'){
     steer(g,b,inputs);return fly(b,g.map,targets,events,path);
   }
@@ -128,25 +145,28 @@ export function stepProjectile(g:Game,b:Ball,inputs:readonly Input[],targets:Tan
   }
   return null;
 }
-export function driveTank(p:Spawn,cmd:Input,map:MapData,other?:Spawn):Spawn{
-  const rotation=clamp(cmd.turn,-1,1)*CFG.turn*DT;
-  const thrust=clamp(cmd.throttle,-1,1),travel=thrust*(thrust>=0?CFG.speed:CFG.reverse)*DT;
-  const moved=driveShape(p,rotation,travel,map.walls,other);
-  return {x:moved.x,y:moved.y,angle:moved.angle%(Math.PI*2)};
+export function driveTank(p:Spawn,cmd:Input,map:MapData,other?:Spawn,referenceFrame=false):Spawn{
+  const dt=referenceFrame?1/REFERENCE_FPS:DT;
+  const rotation=clamp(cmd.turn,-1,1)*CFG.turn*dt;
+  const thrust=clamp(cmd.throttle,-1,1),travel=thrust*(thrust>=0?CFG.speed:CFG.reverse)*dt;
+  const moved=map.classic?driveClassic(p,rotation,travel,map.walls,referenceFrame):driveShape(p,rotation,travel,map.walls,other);
+  return {x:moved.x,y:moved.y,angle:moved.angle%(Math.PI*2),...(p.turret?{turret:p.turret}:{})};
 }
 export function tick(g:Game,inputs:readonly Input[]){
   g.events=[];
   if(g.result!==null)return;
   g.tick++;
   beginEquipmentTick(g);
+  const frame=g.map.classic&&flashStep(g.tick);
   // Alternate precedence for tank contact, while hits resolve from the same post-motion state.
   for(const i of (g.tick%2?[0,1]:[1,0])){
     const p=g.tanks[i], cmd=inputs[i]??idle;
-    if(!p.alive||immobilized(g,p))continue;
-    const other=g.tanks[1-i].alive?g.tanks[1-i]:undefined;
-    const pose=driveTank(p,cmd,g.map,other);
+    if(!p.alive||immobilized(g,p)||g.map.classic&&!frame)continue;
+    if(g.map.classic)syncTurret(g,p);
+    const other=!g.map.classic&&g.tanks[1-i].alive?g.tanks[1-i]:undefined;
+    const pose=driveTank(p,cmd,g.map,other,!!frame);
     if(g.tick%3===0&&cmd.throttle){
-      const want=Math.abs(cmd.throttle)*(cmd.throttle>0?CFG.speed:CFG.reverse)*DT;
+      const want=Math.abs(cmd.throttle)*(cmd.throttle>0?CFG.speed:CFG.reverse)*(frame?1/REFERENCE_FPS:DT);
       if(Math.hypot(pose.x-p.x,pose.y-p.y)<want*.92&&
         firstWall(p,{x:Math.cos(p.angle)*Math.sign(cmd.throttle)*26,y:Math.sin(p.angle)*Math.sign(cmd.throttle)*26},3,g.map.walls)){
         g.events.push({kind:'skid',x:p.x+Math.cos(p.angle)*Math.sign(cmd.throttle)*14,
@@ -158,16 +178,22 @@ export function tick(g:Game,inputs:readonly Input[]){
   collectEquipment(g);
   updateMines(g);
   const killed=new Set<number>();
-  for(const p of g.tanks)if(p.alive)useEquipment(g,p,inputs[p.id]??idle);
+  if(!g.map.classic||frame)for(const p of g.tanks)if(p.alive)useEquipment(g,p,inputs[p.id]??idle);
   updateRays(g,killed);
+  if(g.map.classic)for(const id of killed)g.tanks[id].alive=false;
   const detonated:Ball[]=[];
   g.balls=g.balls.filter(b=>{
+    if(b.kind==='frag'&&!g.tanks[b.owner].alive&&(!g.map.classic||frame)){detonated.push(b);return false;}
     const hit=stepProjectile(g,b,inputs,g.tanks,g.events);
-    if(typeof hit==='number')killed.add(hit);
+    if(typeof hit==='number'){
+      killed.add(hit);
+      if(g.map.classic)g.tanks[hit].alive=false;
+    }
     if(hit!==null&&b.kind==='frag')detonated.push(b);
     return hit===null;
   });
   for(const b of detonated)explodeFrag(g,b);
+  for(const t of g.tanks)syncTurret(g,t);
   if(killed.size)g.settleAt=g.tick+CFG.lastStandTicks;
   for(const i of killed)g.tanks[i].alive=false;
   const alive=g.tanks.filter(p=>p.alive);
