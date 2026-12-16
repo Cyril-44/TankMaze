@@ -10,8 +10,10 @@ echo Tank Trouble - Windows host
 echo.
 echo [1] This PC only - test using two browser windows
 echo [2] Local network - play with another device on the same network
-choice /c 12 /n /m "Choose [1/2]: "
+echo [3] Public HTTPS proxy - TCP 4173
+choice /c 123 /n /m "Choose [1/2/3]: "
 if errorlevel 255 goto failed
+if errorlevel 3 goto proxy
 if errorlevel 2 goto lan
 if not errorlevel 1 goto done
 node "dist\host.mjs"
@@ -19,6 +21,10 @@ if errorlevel 1 goto failed
 goto done
 :lan
 node "dist\host.mjs" --lan
+if errorlevel 1 goto failed
+goto done
+:proxy
+node "dist\host.mjs" --proxy
 if errorlevel 1 goto failed
 goto done
 :badnode

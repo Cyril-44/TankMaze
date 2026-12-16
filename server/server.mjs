@@ -9,7 +9,7 @@ const V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
-export function makeServer({html,autoTick=true,now=()=>performance.now(),selectMap=nextMaze}={}){
+export function makeServer({html,autoTick=true,proxy=false,now=()=>performance.now(),selectMap=nextMaze}={}){
   if(!html)throw new Error('No built page. Run npm run build first.');
   const rooms=new Map(), sessions=new Map();
   const http=createServer((req,res)=>{
@@ -27,7 +27,7 @@ export function makeServer({html,autoTick=true,now=()=>performance.now(),selectM
   http.on('upgrade',(req,socket,head)=>{
     const origin=req.headers.origin;
     let allowed=false;
-    try{const url=new URL(origin);allowed=['http:','https:'].includes(url.protocol)&&url.host===req.headers.host;}catch{}
+    try{const url=new URL(origin);allowed=(url.protocol==='https:'||!proxy&&url.protocol==='http:')&&url.host===req.headers.host?.toLowerCase();}catch{}
     if(req.url!=='/ws'||!allowed||sessions.size>=40){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
   });
