@@ -111,11 +111,20 @@ export function classicHomingGuide(map:MapData,from:V,targets:readonly (V&{id:nu
   }
   if(!target)return null;
   if(destination===start)return {point:{x:target.x,y:target.y},target:target.id,distance:best};
+  const edgeCost=(a:number,b:number)=>a%cols===b%cols||Math.floor(a/cols)===Math.floor(b/cols)?1:Math.SQRT2;
   let at=destination;
   while(at!==start){
     let prior=at;
-    for(const j of g.edges[at])if(d[j]<d[prior]-1e-8)prior=j;
-    if(prior===start)return {point:centers[at],target:target.id,distance:best};
+    // Follow an edge that really belongs to a shortest route. Minimum
+    // distance alone can choose a more expensive diagonal predecessor.
+    for(const j of g.edges[at])if(Math.abs(d[j]+edgeCost(j,at)-d[at])<1e-8){prior=j;break;}
+    if(prior===start){
+      const next=centers[at];
+      // A step that is legal centre-to-centre can cut across a wall end
+      // from a point off centre. First return to the open centre in that case.
+      const point=map.classic&&firstWall(from,{x:next.x-from.x,y:next.y-from.y},1.5,map.walls)?centers[start]:next;
+      return {point,target:target.id,distance:best};
+    }
     if(prior===at)return null;
     at=prior;
   }

@@ -382,11 +382,24 @@ export function homingAim(g:Game,b:Ball){
   return b.homePoint??null;
 }
 export function nudgeHoming(g:Game,b:Ball,aim:V,seconds:number){
+  const max=4.5*g.map.cell/50*25;
+  if(g.map.classic){
+    // Keep inertia and the speed cap, but remove sideways drift as the
+    // projectile leaves a turn. Pure sign-based force kept adding speed
+    // across the corridor even after the next opening had changed.
+    const dx=aim.x-b.x,dy=aim.y-b.y,d=Math.hypot(dx,dy);
+    const stopAtWaypoint=Math.min(max,Math.max(55,d*10));
+    const vx=d>1e-6?dx/d*stopAtWaypoint:0,vy=d>1e-6?dy/d*stopAtWaypoint:0;
+    const blend=Math.min(1,seconds*13);
+    b.vx+=(vx-b.vx)*blend;
+    b.vy+=(vy-b.vy)*blend;
+    return;
+  }
   const flashCell=Math.min(692/(g.map.width/g.map.cell+.125),400/(g.map.height/g.map.cell+.125));
   const a=.12*25*25*(g.map.cell/flashCell)*seconds;
   b.vx+=aim.x<b.x?-a:a;
   b.vy+=aim.y<b.y?-a:a;
-  const max=4.5*g.map.cell/50*25,mag=Math.hypot(b.vx,b.vy);
+  const mag=Math.hypot(b.vx,b.vy);
   if(mag>max){b.vx*=max/mag;b.vy*=max/mag;}
 }
 export function steer(g:Game,b:Ball,inputs:readonly Input[],dt=DT){

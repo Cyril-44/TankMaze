@@ -149,3 +149,39 @@ test('homing routes through a clear diagonal, but never cuts a closed corner',()
  assert.equal(around?.distance,2);
  assert.deepEqual(around?.point,{x:38,y:114});
 });
+
+test('Classic homing steers through opposite openings while the locked opponent moves',()=>{
+ const map={...makeMap(8,7,[[2,0,3],[3,2,2]],[],[
+   {x:570,y:494,angle:0},{x:342,y:40,angle:Math.PI/2}
+ ],76,50),classic:true};
+ const g=newGame(map);g.tick=2*HZ;
+ // Already flying toward the first wall, off the centre line.
+ const b:Ball={x:144,y:210,vx:CFG.shotSpeed,vy:0,armed:true,kind:'homing',
+   spawned:0,owner:0,classicAge:50,life:8*HZ};
+ g.balls.push(b);
+ let turns=0,bounces=0;
+ for(let i=0;i<5*HZ&&g.tanks[1].alive&&g.balls.includes(b);i++){
+   step(g,1,idle,cmd(false,0,i<24?1:i>=90?-1:0));
+   if(b.homeTarget!==undefined)assert.equal(b.homeTarget,1);
+   assert.ok(Math.hypot(b.vx,b.vy)<=CFG.shotSpeed+1e-8);
+   bounces+=g.events.filter(e=>e.kind==='bounce').length;
+   if(turns===0&&b.x>2*map.cell&&b.y>3*map.cell)turns=1;
+   if(turns===1&&b.x>3*map.cell&&b.y<2*map.cell)turns=2;
+ }
+ assert.equal(turns,2);
+ assert.ok(bounces<=1,'a first ricochet is fine; repeatedly hitting the corner is not');
+ assert.equal(g.tanks[0].alive,true);
+ assert.equal(g.tanks[1].alive,false);
+});
+
+test('Classic homing no longer expires against a wall on reproducible random mazes',()=>{
+ for(const seed of [1,2,5,6,11,12,14,15,16,17,19,35,51]){
+   const map=generateMaze(seed),g=newGame(map);g.tick=2*HZ;
+   g.tanks[0].alive=false;g.settleAt=10*HZ;
+   const b:Ball={x:g.tanks[0].x,y:g.tanks[0].y,vx:CFG.shotSpeed,vy:0,
+     armed:true,kind:'homing',spawned:0,owner:0,classicAge:50,life:8*HZ};
+   g.balls.push(b);
+   for(let i=0;i<8*HZ&&g.tanks[1].alive&&g.balls.includes(b);i++)step(g);
+   assert.equal(g.tanks[1].alive,false,'seed '+seed);
+ }
+});
