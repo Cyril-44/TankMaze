@@ -8,7 +8,7 @@ const html=await readFile('dist/index.html','utf8');
 assert.ok(!/<script[^>]+src=/i.test(html),'bundle should work offline');
 const ids=[...html.slice(0,html.indexOf('<script>')).matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]);
 assert.equal(new Set(ids).size,ids.length);
-const nodes=new Map(ids.map(id=>[id,{style:{},textContent:'',value:'',hidden:['round-overlay','telemetry','room-panel'].includes(id),setAttribute(){},toggleAttribute(){},addEventListener(){}}]));
+const nodes=new Map(ids.map(id=>[id,{style:{setProperty(key,value){this[key]=value;}},textContent:'',value:'',hidden:['round-overlay','telemetry','room-panel'].includes(id),setAttribute(){},toggleAttribute(){},addEventListener(){}}]));
 const canvas={focus(){},setAttribute(){},addEventListener(){}};
 const selectors=(s)=>s==='canvas'?canvas:nodes.get(s.slice(1))??null;
 const listeners={};
@@ -17,8 +17,8 @@ globalThis.window={addEventListener(k,fn){listeners[k]=fn;}};
 globalThis.HTMLButtonElement=class{};
 globalThis.HTMLInputElement=class{};
 globalThis.localStorage={getItem(){return null;},setItem(){}};
-globalThis.drawLog=[];globalThis.crateLoads=[];
-const inner='const g=new Proxy({}, {get(_,kind){return (...args)=>{ if(kind==="lineStyle"||kind==="lineBetween"||kind==="strokePoints"||kind==="fillStyle"||kind==="fillCircle")globalThis.drawLog.push([kind,...args]); if(args.some(x=>typeof x==="number"&&!Number.isFinite(x)))throw Error("nonfinite draw");return g;}}});export default {Scene:class{constructor(){this.add={graphics:()=>g,image:()=>g};this.scale={setGameSize:(w,h)=>globalThis.testSize=[w,h]};this.load={svg:(...args)=>globalThis.crateLoads.push(args)};this.game={canvas:globalThis.testCanvas};}},Game:class{constructor(c){globalThis.testScene=new c.scene();globalThis.testScene.preload();globalThis.testScene.create();}},CANVAS:1,Scale:{FIT:1,CENTER_BOTH:1}}';
+globalThis.drawLog=[];globalThis.drawLayers=[];globalThis.layers=[];globalThis.crateLoads=[];
+const inner='const surface=(type)=>{let depth=0;const g=new Proxy({}, {get(_,kind){return (...args)=>{ if(kind==="setDepth"){depth=args[0];globalThis.layers.push([type,depth]);} if(kind==="lineStyle"||kind==="lineBetween"||kind==="strokePoints"||kind==="fillStyle"||kind==="fillCircle")globalThis.drawLog.push([kind,...args]); if(kind==="fillCircle")globalThis.drawLayers.push([depth,...args]); if(args.some(x=>typeof x==="number"&&!Number.isFinite(x)))throw Error("nonfinite draw");return g;}}});return g;};export default {Scene:class{constructor(){this.add={graphics:()=>surface("graphics"),image:()=>surface("image")};this.scale={resize:(w,h)=>globalThis.testSize=[w,h]};this.cameras={main:{setViewport:(...v)=>globalThis.testViewport=v}};this.load={svg:(...args)=>globalThis.crateLoads.push(args)};this.game={canvas:globalThis.testCanvas};}},Game:class{constructor(c){globalThis.testScaleMode=c.scale.mode;globalThis.testScene=new c.scene();globalThis.testScene.preload();globalThis.testScene.create();}},CANVAS:1,Scale:{NONE:0}}';
 globalThis.testCanvas=canvas;
 let mockSeed=0;
 globalThis.mockMaze=()=>{
@@ -40,6 +40,9 @@ globalThis.WebSocket=class{
 const bundled=await build({entryPoints:['apps/web/main.ts'],bundle:true,write:false,format:'iife',plugins:[{name:'phaser-mock',setup(b){b.onResolve({filter:/^\.\.\/\.\.\/packages\/core\/src\/maze$/},()=>({path:'maze',namespace:'mock'}));b.onLoad({filter:/^maze$/,namespace:'mock'},()=>({contents:'export const nextMaze = (...args)=>globalThis.mockMaze(...args);',loader:'js'}));b.onResolve({filter:/^phaser$/},()=>({path:'phaser',namespace:'mock'}));b.onLoad({filter:/^phaser$/,namespace:'mock'},()=>({contents:inner,loader:'js'}));}}]});
 new Function(bundled.outputFiles[0].text)();
 assert.equal(nodes.get('match-state').textContent,'交战中');
+assert.equal(testScaleMode,0,'CSS is the only display fit');
+assert.match(html,/#arena canvas\{[^}]*width:100%!important;height:100%!important/);
+assert.deepEqual(testViewport,[0,0,608,456]);
 assert.equal(nodes.get('round-overlay').hidden,true);
 assert.deepEqual([0,1].map(i=>[0,1,2,3,4].map(j=>nodes.get('key-'+i+'-'+j).textContent)),[['E','D','S','F','Q'],['↑','↓','←','→','M']]);
 nodes.get('debug').onclick();
@@ -120,6 +123,13 @@ const previewGame=newGame(generateMaze(100)), laser=WEAPONS.laser.color;
 mock.emit('message',{v:1,type:'state',game:previewGame,round:1,ready:0});
 globalThis.testScene.draw();
 assert.deepEqual(testSize,[previewGame.map.width,previewGame.map.height]);
+for(const [w,h] of [[4,10],[12,4],[4,5]]){
+  const c=76,m=makeMap(w,h,[],[],[{x:38,y:38,angle:0},{x:150,y:150,angle:Math.PI}]);
+  mock.emit('message',{v:1,type:'state',game:newGame(m),round:1,ready:0});
+  globalThis.testScene.draw();
+  assert.deepEqual(testViewport,[0,0,w*c,h*c]);
+  assert.equal(nodes.get('arena').style['--arena-ratio'],String(w/h));
+}
 const drawsPreview=()=>{
  globalThis.drawLog.length=0;globalThis.testScene.draw();
  const index=globalThis.drawLog.findIndex(op=>op[0]==='lineStyle'&&op[1]===1.5&&op[2]===laser&&op[3]===.62);
@@ -133,6 +143,14 @@ mock.emit('message',{v:1,type:'state',game:previewGame,round:1,ready:0});
 assert.equal(drawsPreview(),true,'local weapon uses successive dashed draws');
 
 
+const overlapGame=newGame(generateMaze(42));
+overlapGame.arsenal.crates=[{x:90,y:90,kind:'laser'}];
+overlapGame.balls=[{x:90,y:90,vx:171,vy:0,life:300,armed:true,owner:0}];
+mock.emit('message',{v:1,type:'state',game:overlapGame,round:1,ready:0});
+drawLayers.length=0;
+globalThis.testScene.draw();
+assert.deepEqual(layers.slice(0,3),[['graphics',0],['graphics',2],['image',1]]);
+assert.ok(drawLayers.some(([depth,x,y,r])=>depth===2&&x===90&&y===90&&Math.abs(r-3.8)<1e-6),'bullet draws above the overlapping crate');
 const plumeGame=newGame(generateMaze(51));
 plumeGame.balls.push({x:90,y:90,vx:171,vy:0,life:300,armed:true,kind:'homing',owner:0,spawned:0});
 const smokeTints=()=>{

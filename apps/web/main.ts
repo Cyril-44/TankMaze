@@ -216,6 +216,7 @@ function effect(e:GameEvent){
   if((e.kind==='hit'||e.kind==='bounce'||e.kind==='pickup'||e.kind==='blast'||e.kind==='skid')&&e.x!==undefined&&e.y!==undefined)marks.push({x:e.x,y:e.y,kind:e.kind,frames:24});
 }
 class Arena extends Phaser.Scene{
+  private floor!:Phaser.GameObjects.Graphics;
   private art!:Phaser.GameObjects.Graphics;
   private crateSprites:Phaser.GameObjects.Image[]=[];
   private size='';
@@ -247,29 +248,33 @@ class Arena extends Phaser.Scene{
     for(const [kind,svg] of Object.entries(CRATE_ICONS))
       this.load.svg('crate-'+kind,'data:image/svg+xml;base64,'+btoa(svg));
   }
-  create(){this.art=this.add.graphics();this.game.canvas.tabIndex=0;this.game.canvas.setAttribute('aria-label','双人坦克迷宫');this.game.canvas.addEventListener('pointerdown',()=>this.game.canvas.focus());this.draw();}
+  create(){this.floor=this.add.graphics().setDepth(0);this.art=this.add.graphics().setDepth(2);this.game.canvas.tabIndex=0;this.game.canvas.setAttribute('aria-label','双人坦克迷宫');this.game.canvas.addEventListener('pointerdown',()=>this.game.canvas.focus());this.draw();}
   draw(){
     const a=this.art,g=gameState,{width:w,height:h,cell,walls}=g.map;
     const size=w+'x'+h;
     if(this.size!==size){
       const arena=$('#arena');
-      arena.style.aspectRatio=w+' / '+h;
-      arena.style.width='min(100%, calc(70vh * '+(w/h)+'))';
-      this.scale.setGameSize(w,h);
+      // The responsive box owns CSS sizing; Phaser only owns logical pixels.
+      // This avoids a second fit calculation after changing maze aspect ratio.
+      arena.style.setProperty('--arena-ratio',String(w/h));
+      this.scale.resize(w,h);
+      this.cameras.main.setViewport(0,0,w,h);
       this.size=size;
     }
-    a.clear().fillStyle(0xf4ead0).fillRect(0,0,w,h);
+    a.clear();
+    const floor=this.floor;
+    floor.clear().fillStyle(0xf4ead0).fillRect(0,0,w,h);
     for(let y=0;y<h;y+=cell)for(let x=0;x<w;x+=cell){
-      a.fillStyle((x/cell+y/cell)%2?0xf2e7cc:0xeee1c2).fillRect(x,y,cell,cell);
+      floor.fillStyle((x/cell+y/cell)%2?0xf2e7cc:0xeee1c2).fillRect(x,y,cell,cell);
       for(let jj=14;jj<cell;jj+=15)for(let ii=14;ii<cell;ii+=15)
-        a.fillStyle(0x9c8b63,.16).fillCircle(x+ii,y+jj,.64);
-      a.fillStyle(0x9c8b63,.24).fillCircle(x+cell/2,y+cell/2,1.25);
+        floor.fillStyle(0x9c8b63,.16).fillCircle(x+ii,y+jj,.64);
+      floor.fillStyle(0x9c8b63,.24).fillCircle(x+cell/2,y+cell/2,1.25);
     }
     for(const r of walls){
-      a.fillStyle(0x776343,.28).fillRect(r.x+2,r.y+3,r.w,r.h);
-      a.fillStyle(0x393c33).fillRect(r.x,r.y,r.w,r.h);
-      if(r.w>r.h)a.fillStyle(0x737464).fillRect(r.x,r.y,r.w,1.5);
-      else a.fillStyle(0x737464).fillRect(r.x,r.y,1.5,r.h);
+      floor.fillStyle(0x776343,.28).fillRect(r.x+2,r.y+3,r.w,r.h);
+      floor.fillStyle(0x393c33).fillRect(r.x,r.y,r.w,r.h);
+      if(r.w>r.h)floor.fillStyle(0x737464).fillRect(r.x,r.y,r.w,1.5);
+      else floor.fillStyle(0x737464).fillRect(r.x,r.y,1.5,r.h);
     }
     for(let i=0;i<Math.max(this.crateSprites.length,g.arsenal.crates.length);i++){
       const c=g.arsenal.crates[i];
@@ -388,5 +393,5 @@ class Arena extends Phaser.Scene{
   }
 }
 controls();ui();lobbyButtons();
-new Phaser.Game({type:Phaser.CANVAS,width:arenaMap.width,height:arenaMap.height,parent:'arena',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH}});
+new Phaser.Game({type:Phaser.CANVAS,width:arenaMap.width,height:arenaMap.height,parent:'arena',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.NONE}});
 
