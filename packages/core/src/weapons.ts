@@ -22,7 +22,7 @@ export type Beam={from:V;to:V;color:number;until:number;owner?:number;kind?:'las
 type Ray={owner:number;kind:'laser'|'deathRay';origin:V;angle:number;radius:number;target?:V};
 type Laser=Ray & { tip:V; left:number; traveled:number };
 export type Arsenal={
-  enabled:boolean; solo:boolean; rng:number; nextCrate:number; crates:Crate[]; mines:Mine[]; beams:Beam[]; lasers:Laser[];
+  enabled:boolean; solo:boolean; serial:number; rng:number; nextCrate:number; crates:Crate[]; mines:Mine[]; beams:Beam[]; lasers:Laser[];
 };
 const keys=Object.keys(WEAPONS) as Weapon[];
 const near=(a:V,b:V,r:number)=>Math.hypot(a.x-b.x,a.y-b.y)<=r;
@@ -34,7 +34,7 @@ const norm=(a:number)=>({x:Math.cos(a),y:Math.sin(a)});
 export function equip(kind:Weapon):Equipment{return {kind,ammo:WEAPONS[kind].ammo,chargeAt:null,nextAt:0,spun:false};}
 function random(a:Arsenal){a.rng=(Math.imul(a.rng,1664525)+1013904223)>>>0;return a.rng/4294967296;}
 export function newArsenal(seed:number|undefined,solo=false):Arsenal{
-  const a={enabled:seed!==undefined,solo,rng:(seed??1)^0x6c8e9cf5,nextCrate:0,crates:[],mines:[],beams:[],lasers:[]};
+  const a={enabled:seed!==undefined,solo,serial:0,rng:(seed??1)^0x6c8e9cf5,nextCrate:0,crates:[],mines:[],beams:[],lasers:[]};
   a.nextCrate=frames(350+Math.floor(random(a)*200));return a;
 }
 export function crateScale(c:Crate,tick:number){
@@ -125,7 +125,7 @@ function explode(g:Game,p:V,owner:number,count:number){
     const vy=a.y*(4+4.5*(1-random(g.arsenal)))*scale;
     // The fragment flies until it hits a wall, not a tiny radius around the blast.
     const life=Math.ceil(Math.hypot(g.map.width,g.map.height)/Math.hypot(vx,vy)*HZ)+2;
-    g.balls.push({x:p.x,y:p.y,vx,vy,life,owner,armed:true,kind:'shard',spawned:g.tick});
+    g.balls.push({x:p.x,y:p.y,vx,vy,life,owner,armed:true,kind:'shard',spawned:g.tick,uid:++g.arsenal.serial});
   }
 }
 export function explodeFrag(g:Game,p:Ball){explode(g,p,p.owner,40);}
@@ -268,6 +268,7 @@ export function updateRays(g:Game,killed:Set<number>){
     }
   }
   g.arsenal.lasers=g.arsenal.lasers.filter(l=>l.left>1e-6);
+  if(g.map.classic&&!flashStep(g.tick))return;
   for(const s of g.arsenal.beams){
     if(s.kind!=='deathRay')continue;
     const d={x:s.to.x-s.from.x,y:s.to.y-s.from.y};
@@ -282,7 +283,7 @@ export function updateRays(g:Game,killed:Set<number>){
     }
   }
 }
-function launch(g:Game,p:Tank,kind:Projectile,heading?:number){g.balls.push(makeShot(g,p,kind,heading));}
+function launch(g:Game,p:Tank,kind?:Projectile,heading?:number){g.balls.push({...makeShot(g,p,kind,heading),uid:++g.arsenal.serial});}
 export function hasNormalShotSlot(g:Game,player:number){
   return g.balls.filter(b=>b.owner===player&&!b.kind).length<CFG.maxShots;
 }
@@ -301,7 +302,7 @@ export function useEquipment(g:Game,p:Tank,cmd:Input){
   const w=p.equipment;
   if(!w){
     if(pressed&&hasNormalShotSlot(g,p.id)){
-      p.triggerReleased=false;g.balls.push(makeShot(g,p));
+      p.triggerReleased=false;launch(g,p);
     }
     return;
   }
@@ -426,7 +427,8 @@ export function updateMines(g:Game){
         m.armed=true;m.armedAt=g.tick;m.contact=true;
         g.events.push({kind:'sound',sound:'mineArm',x:m.x,y:m.y});
       }else if(m.armed&&!on&&m.blastAt===null){
-        m.blastAt=g.tick+frames(6);
+        // The original decrements on the departure frame, too.
+        m.blastAt=Math.ceil((flashFrame(g.tick)+5)*HZ/25);
         g.events.push({kind:'sound',sound:'mineFuse',x:m.x,y:m.y});
       }
       if(m.blastAt!==null&&g.tick>=m.blastAt){explode(g,m,m.owner,40);return false;}

@@ -44,14 +44,25 @@ export function classicBodyHit(p:V&{angle:number},u:V){
   return Math.abs(x)<=CLASSIC_BODY.w/2&&Math.abs(y)<=CLASSIC_BODY.h/2;
 }
 const ax=CLASSIC_BODY.w/2, ay=CLASSIC_BODY.h/2;
-const edgeFactors=[-1,-.5,.5,1];
-const primary=edgeFactors.flatMap(k=>[[ax,ay*k],[-ax,ay*k],[ax*k,ay],[ax*k,-ay]]);
-export function classicWallPoints(mode:TurretMode){
+// GameTank sprite 69 uses four front probes, five on each other edge,
+// and a different set of extra front probes for the active turret.
+const nose=[-1,-.5,.5,1].map(k=>[ax,k*ay]);
+const tail=[-1,-.5,0,.5,1].map(k=>[-ax,k*ay]);
+const flanks=[2/3,1/3,0,-1/3,-2/3];
+const left=flanks.map(k=>[k*ax,-ay]);
+const right=flanks.map(k=>[k*ax,ay]);
+export function classicWallProbeGroups(mode:TurretMode){
   const s=SHAPES[mode];
-  // The laser assembly replaces two of the nose probes with center probes.
-  if(mode==='laser')return [...primary,[s.height*11.5/16,0],[s.height*9/16,0],
+  let front=nose;
+  if(mode==='laser')front=[...nose,[s.height*11.5/16,0],[s.height*9/16,0],
     [1.2*ax,-ay/2],[1.2*ax,ay/2]];
-  if(mode==='homingSpent'||mode==='remoteSpent'||mode==='fragSpent')return primary;
-  const front=s.height*11/(mode==='gatling'?17:mode==='deathRay'?17:16);
-  return [...primary,[front,-s.width/6],[front,s.width/6]];
+  else if(mode!=='homingSpent'&&mode!=='remoteSpent'&&mode!=='fragSpent'){
+    const tip=s.height*11/(mode==='gatling'||mode==='deathRay'?17:16);
+    front=[...nose,[tip,-s.width/6],[tip,s.width/6]];
+  }
+  return {front,rear:tail,left,right};
+}
+export function classicWallPoints(mode:TurretMode){
+  const g=classicWallProbeGroups(mode);
+  return [...g.front,...g.rear,...g.left,...g.right];
 }

@@ -3,6 +3,8 @@ import {TANK_HULL,TANK_TREADS,TANK_SOLID,tankCorners} from '../../packages/core/
 import {CLASSIC_BODY,classicWallPoints,turretShapes,worldPoint} from '../../packages/core/src/classic-geometry';
 import {WEAPONS,weaponStatus,laserPreview,crateScale,deathRayRadius} from '../../packages/core/src/weapons';
 import Phaser from 'phaser';
+import {ArenaPresentation} from './presentation';
+import {flashStep} from '../../packages/core/src/classic-motion';
 import {CLASSIC_SOUND} from './classic-sound';
 import {CRATE_ICONS} from './crate-icons';
 import {newGame,newClassicRound,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
@@ -218,6 +220,9 @@ function effect(e:GameEvent){
 }
 class Arena extends Phaser.Scene{
   private floor!:Phaser.GameObjects.Graphics;
+  private floorSprite?:Phaser.GameObjects.Image;
+  private floorKey='';
+  private presentation=new ArenaPresentation();
   private art!:Phaser.GameObjects.Graphics;
   private crateSprites:Phaser.GameObjects.Image[]=[];
   private size='';
@@ -271,8 +276,13 @@ class Arena extends Phaser.Scene{
         this.cameras.main.shake(210,.009,true);
       }else if(!recent)this.shakeMark=null;
     }
+    const roundKey=[round,w,h,(g.map as {seed?:number}).seed,mySeat,offlineMode].join('/');
+    if(g.map.classic&&(this.floorKey!==roundKey||mySeat!==null||flashStep(g.tick)||g.tick===0))
+      this.presentation.capture(g,roundKey,mySeat!==null);
     const floor=this.floor;
-    floor.clear().fillStyle(0xf4ead0).fillRect(0,0,w,h);
+    if(this.floorKey!==roundKey){
+      this.floorKey=roundKey;
+      floor.clear().fillStyle(0xf4ead0).fillRect(0,0,w,h);
     for(let y=0;y<h;y+=cell)for(let x=0;x<w;x+=cell){
       floor.fillStyle((x/cell+y/cell)%2?0xf2e7cc:0xeee1c2).fillRect(x,y,cell,cell);
       for(let jj=14;jj<cell;jj+=15)for(let ii=14;ii<cell;ii+=15)
@@ -284,6 +294,12 @@ class Arena extends Phaser.Scene{
       floor.fillStyle(0x393c33).fillRect(r.x,r.y,r.w,r.h);
       if(r.w>r.h)floor.fillStyle(0x737464).fillRect(r.x,r.y,r.w,1.5);
       else floor.fillStyle(0x737464).fillRect(r.x,r.y,1.5,r.h);
+    }
+      if(this.textures.exists('arena-floor'))this.textures.remove('arena-floor');
+      floor.setVisible(true);floor.generateTexture('arena-floor',w,h);
+      if(!this.floorSprite)this.floorSprite=this.add.image(0,0,'arena-floor').setOrigin(0,0).setDepth(0);
+      else this.floorSprite.setTexture('arena-floor');
+      floor.setVisible(false);
     }
     for(let i=0;i<Math.max(this.crateSprites.length,g.arsenal.crates.length);i++){
       const c=g.arsenal.crates[i];
@@ -322,8 +338,9 @@ class Arena extends Phaser.Scene{
       a.lineStyle(width,color,.95*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
       a.lineStyle(width*.41,0xffffff,.85*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
     }
-    for(const p of g.tanks){
-      if(!p.alive)continue;
+    for(const tank of g.tanks){
+      if(!tank.alive)continue;
+      const p=g.map.classic?this.presentation.tank(tank):tank;
       a.fillStyle(0x594d35,.24).fillCircle(p.x+1.1,p.y+3,17);
       const rect=(cx:number,cy:number,w:number,h:number,color:number)=>{
         const cos=Math.cos(p.angle),sin=Math.sin(p.angle);
@@ -358,7 +375,8 @@ class Arena extends Phaser.Scene{
       }
     }
     this.smokeTrail(g);
-    for(const b of g.balls){
+    for(const projectile of g.balls){
+      const b=g.map.classic?this.presentation.ball(projectile):projectile;
       if(b.kind!=='homing')a.fillStyle(colors[b.owner],.44).fillCircle(b.x,b.y,5.6);
       const kind=b.kind, ink=kind&&kind!=='shard'?WEAPONS[kind].color:0x322c22;
       if(kind==='homing'){
@@ -409,6 +427,7 @@ class Arena extends Phaser.Scene{
     }
   }
   update(_t:number,delta:number){
+    this.presentation.advance(delta);
     clock.frame(delta/1000,()=>{
       for(const m of marks)m.frames--;
       while(marks[0]&&marks[0].frames<=0)marks.shift();
@@ -418,6 +437,10 @@ class Arena extends Phaser.Scene{
           return;
         }
         tick(gameState,bot?[readKeys(onlineKeys),bot.input(gameState)]:[read(0),read(1)]);
+        if(gameState.map.classic&&flashStep(gameState.tick)){
+          const g=gameState;
+          this.presentation.capture(g,[round,g.map.width,g.map.height,(g.map as {seed?:number}).seed,mySeat,offlineMode].join('/'),false);
+        }
         for(const e of gameState.events){effect(e);if(e.kind==='round')ui();}
         if(gameState.settleAt!==null)updateMatchState();
         refreshWeapons();
