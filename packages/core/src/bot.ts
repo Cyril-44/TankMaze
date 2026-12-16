@@ -1,7 +1,7 @@
 import {CFG,DT,HZ,advance,driveTank,firstWall,fly,idle,type Ball,type Game,type Input,type Spawn,type Tank,type V} from './index.ts';
-import {chasePoint,nextMazeCell} from './maze-route.ts';
+import {chasePoint,nextMazeCell,nearbyMazeRoutes} from './maze-route.ts';
 import {tankHitTime} from './tank-shape.ts';
-import {immobilized,laserPreview,steer} from './weapons.ts';
+import {hasNormalShotSlot,immobilized,laserPreview,makeShot,steer} from './weapons.ts';
 
 const REPLAN=6, HORIZON=24, TURN=CFG.turn*DT;
 const dist=(a:V,b:V)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -15,10 +15,16 @@ const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
 type Trace={from:V;to:V;owner:number;armed:boolean;kind:Ball['kind']};
 type Move={throttle:number;turn:number;fire:false};
 const moves:Move[]=[0,1,-1].flatMap(throttle=>[0,1,-1].map(turn=>({throttle,turn,fire:false})));
-function traceThreats(g:Game,me:Tank){
+function traceThreats(g:Game,me:Tank,anticipate?:Tank){
   const balls=g.balls.filter(b=>dist(b,me)<180).map(b=>({...b}));
+  if(anticipate&&!anticipate.equipment&&anticipate.triggerReleased&&hasNormalShotSlot(g,anticipate.id)
+    &&dist(me,anticipate)<135&&err(anticipate.angle,angle(anticipate,me))<.19
+    &&!firstWall(anticipate,vec(anticipate,me),CFG.ballRadius,g.map.walls)
+    &&!balls.some(b=>b.owner===anticipate.id&&dist(b,anticipate)<45)){
+    balls.push(makeShot({...g,events:[]},anticipate));
+  }
   const out:Trace[][]=[];
-  for(let i=0;i<HORIZON;i++){
+  for(let i=0;i<(anticipate?36:HORIZON);i++){
     const row:Trace[]=[];
     for(const b of balls)if(b.life>=0){
       const from={x:b.x,y:b.y},before=b.armed;
@@ -113,6 +119,32 @@ function fireNow(g:Game,me:Tank,enemy:Tank,pose:Spawn){
   return d<110&&err(at.angle,heading)<.17&&!firstWall(at,vec(at,enemy),CFG.ballRadius,g.map.walls);
 }
 function unitStep(a:number,d:number){const u=unit(a);return {x:u.x*d,y:u.y*d};}
+function cover(g:Game,p:V,enemy:V){
+  return firstWall(enemy,vec(enemy,p),CFG.ballRadius,g.map.walls)!==null;
+}
+function defensiveGoal(g:Game,me:Tank,enemy:Tank){
+  const gap=dist(me,enemy),protectedNow=cover(g,me,enemy);
+  let best=protectedNow&&gap>110?38:0,point:V=me;
+  const tryGoal=(end:V,first:V,steps:number)=>{
+    const into=dist(first,enemy)-gap;
+    const score=clamp(dist(end,enemy)-gap,-100,115)*.58+(cover(g,end,enemy)?54:0)-steps*8
+      -Math.max(0,-into)*1.45-dist(me,first)*.12-(dist(me,first)<10?10:0);
+    if(score>best){best=score;point=first;}
+  };
+  const routes=nearbyMazeRoutes(g.map,me);
+  for(const {end,first,steps} of routes){
+    const next=firstWall(me,vec(me,first),20,g.map.walls)?routes[0].end:first;
+    tryGoal(end,next,steps);
+  }
+  const away=angle(enemy,me);
+  for(const turn of [0,.64,-.64,1.23,-1.23]){
+    const aim=unitStep(away+turn,78),w=firstWall(me,aim,20,g.map.walls);
+    const scale=w?Math.max(0,w.t-.025):1;
+    if(scale<.12)continue;
+    const p={x:me.x+scale*aim.x,y:me.y+scale*aim.y};tryGoal(p,p,1);
+  }
+  return point;
+}
 export class PracticeBot {
   private command:Move=moves[0];
   private next=0;
@@ -122,6 +154,7 @@ export class PracticeBot {
   private waypointAt=0;
   private escapeUntil=0;
   private waitingFire=false;
+  private defensive=false;
   private nextFire=0;
   private aim:number|null=null;
   private readonly seat:0|1;
@@ -136,10 +169,15 @@ export class PracticeBot {
       return {throttle:0,turn:Math.abs(turn)<.052?0:Math.sign(turn),fire:false};
     }
     if(immobilized(g,me))return idle;
+    const capped=!me.equipment&&!hasNormalShotSlot(g,me.id)&&!g.balls.some(b=>b.owner===me.id&&b.kind==='frag');
+    const defend=enemy.alive&&capped;
+    if(this.defensive!==defend){
+      this.defensive=defend;this.next=g.tick;this.waypoint=null;this.stuck=0;this.escapeUntil=0;
+    }
     if(g.tick>=this.next){
-      this.next=g.tick+REPLAN;
-      this.command=this.plan(g,me,enemy);
-      this.waitingFire=enemy.alive;
+      this.next=g.tick+(defend?3:REPLAN);
+      this.command=defend?this.retreat(g,me,enemy):this.plan(g,me,enemy);
+      this.waitingFire=enemy.alive&&!defend;
     }
     const gatling=me.equipment?.kind==='gatling';
     const turn=this.aim!==null&&err(me.angle,this.aim)<TURN*.56?0:this.command.turn;
@@ -147,6 +185,35 @@ export class PracticeBot {
     const fire=mayFire&&fireNow(g,me,enemy,driveTank(me,{...this.command,turn},g.map,enemy));
     if(fire&&!gatling){this.waitingFire=false;this.nextFire=g.tick+14;}
     return {...this.command,turn,fire};
+  }
+  private retreat(g:Game,me:Tank,enemy:Tank):Move{
+    const goal=defensiveGoal(g,me,enemy),gap=dist(me,enemy),haveCover=cover(g,me,enemy);
+    const bearing=dist(me,goal)>8?angle(me,goal):angle(enemy,me);
+    const threats=traceThreats(g,me,enemy);
+    const endangered=threats.some((row,i)=>i%3===0&&row.some(b=>(b.owner!==me.id||b.armed)&&dist(b.to,me)<45));
+    let best=-Infinity,choice=moves[0],chosenAim:number|null=bearing;
+    for(const m of moves)for(const evasive of endangered&&m.turn?[false,true]:[false]){
+      const orient=m.throttle<0?bearing+Math.PI:m.throttle>0?bearing:
+        err(me.angle,bearing)<=err(me.angle,bearing+Math.PI)?bearing:bearing+Math.PI;
+      let p:Spawn=me,risk=0,closest=gap;
+      for(let i=0;i<threats.length;i++){
+        const diff=wrap(orient-p.angle);
+        const turn=evasive&&i<19?m.turn:Math.abs(diff)<TURN*.56?0:i<3?m.turn:Math.sign(diff);
+        const throttle=i<(evasive?19:3)?m.throttle:dist(p,goal)<8||Math.abs(diff)>.6?0:m.throttle;
+        p=driveTank(p,{turn,throttle,fire:false},g.map,enemy);
+        closest=Math.min(closest,dist(p,enemy));
+        risk+=moveRisk(g,p,threats[i],me.id,i);
+      }
+      const far=dist(p,enemy),hidden=cover(g,p,enemy);
+      const underAim=err(enemy.angle,angle(enemy,p))<.24&&!hidden;
+      const progress=dist(me,goal)-dist(p,goal);
+      const score=progress*.85+(far-gap)*(gap<125?1.6:.45)-(gap-closest)*(gap<125?2.4:1.2)
+        +(hidden?32:haveCover?-27:0)-(underAim&&far<165?18:0)-Math.max(0,76-far)*.6
+        -err(p.angle,orient)*9-risk+(m.turn===0?.03:0);
+      if(score>best){best=score;choice=m;chosenAim=evasive?null:orient;}
+    }
+    this.aim=chosenAim;
+    return choice;
   }
   private plan(g:Game,me:Tank,enemy:Tank):Move{
     const d=dist(me,enemy), crate=me.equipment?undefined:[...g.arsenal.crates].sort((a,b)=>dist(a,me)-dist(b,me))[0];

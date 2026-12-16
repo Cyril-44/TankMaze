@@ -55,3 +55,68 @@ test('practice bot beats a moving, aimed-fire baseline more often than it loses'
   }
   assert.ok(wins>=6&&losses<=2,'wins '+wins+', draws '+draws+', losses '+losses);
 });
+
+function saturated(g:Game,seat:0|1=1){
+  for(let i=0;i<CFG.maxShots;i++){
+    g.balls.push({x:510+i*12,y:275,vx:CFG.shotSpeed,vy:0,owner:seat,armed:false,life:440});
+  }
+}
+
+test('with all five normal shots live, the bot reverses instead of charging a close player',()=>{
+  const map=makeMap(9,4,[],[],[{x:120,y:125,angle:Math.PI},{x:184,y:125,angle:Math.PI}]);
+  const g=newGame(map),bot=new PracticeBot();
+  saturated(g);
+  const start=g.tanks[1].x;
+  for(let i=0;i<24;i++) {
+    const input=bot.input(g);
+    assert.equal(input.fire,false);
+    tick(g,[idle,input]);
+    assert.ok(g.tanks[1].x>=start-.1);
+  }
+  assert.ok(g.tanks[1].x>start+26);
+  assert.equal(g.balls.length,CFG.maxShots,'retreat did not remove or recharge existing shots');
+});
+
+test('an ammo-capped bot uses a corner to break line of sight while under fire',()=>{
+  const map=makeMap(9,4,[[3,0,2]],[],[{x:175,y:165,angle:0},{x:264,y:170,angle:-Math.PI/2}]);
+  const g=newGame(map),bot=new PracticeBot();
+  saturated(g);
+  const opening=g.tanks.map(t=>({...t}));
+  const blocked=()=>firstWall(g.tanks[0],{x:g.tanks[1].x-g.tanks[0].x,y:g.tanks[1].y-g.tanks[0].y},CFG.ballRadius,map.walls)!==null;
+  assert.equal(blocked(),false);
+  let hid=false;
+  for(let i=0;i<61;i++){
+    tick(g,[{...idle,fire:i%24===0},bot.input(g)]);
+    hid||=blocked();
+  }
+  assert.ok(hid,'started exposed and reached cover');
+  assert.ok(g.tanks[1].alive);
+  assert.ok(Math.hypot(g.tanks[1].x-opening[0].x,g.tanks[1].y-opening[0].y)>70);
+});
+
+test('once a slot opens, the bot immediately resumes firing if already lined up',()=>{
+  const map=makeMap(9,4,[],[],[{x:120,y:125,angle:0},{x:215,y:125,angle:Math.PI}]);
+  const g=newGame(map),bot=new PracticeBot();
+  saturated(g);
+  assert.equal(bot.input(g).fire,false);
+  // Release capacity before the next scheduled tactical update.
+  g.tick++;g.balls.pop();
+  assert.equal(bot.input(g).fire,true);
+});
+
+test('a special weapon is still usable with all five normal shots in play',()=>{
+  const map=makeMap(9,4,[],[],[{x:120,y:125,angle:0},{x:215,y:125,angle:Math.PI}]);
+  const g=newGame(map),bot=new PracticeBot();
+  saturated(g);
+  g.tanks[1].equipment={kind:'deathRay',ammo:1,chargeAt:null,nextAt:0,spun:false};
+  assert.equal(bot.input(g).fire,true);
+});
+
+test('with five shots live the bot dodges a close burst rather than trying to outrun it in a straight line',()=>{
+  const map=makeMap(9,4,[[3,0,2]],[],[{x:185,y:171,angle:0},{x:250,y:171,angle:Math.PI}]);
+  const g=newGame(map),bot=new PracticeBot();
+  saturated(g);
+  for(let i=0;i<38;i++)tick(g,[{...idle,fire:i%24===0},bot.input(g)]);
+  assert.equal(g.tanks[1].alive,true);
+  assert.ok(g.tanks[1].x>270&&Math.abs(g.tanks[1].y-171)>25);
+});

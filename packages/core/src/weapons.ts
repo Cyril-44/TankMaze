@@ -119,6 +119,9 @@ function beam(g:Game,t:Tank,pierce:boolean,killed:Set<number>){
   for(const id of victims)killed.add(id);
 }
 function launch(g:Game,p:Tank,kind:Projectile,heading?:number){g.balls.push(makeShot(g,p,kind,heading));}
+export function hasNormalShotSlot(g:Game,player:number){
+  return g.balls.filter(b=>b.owner===player&&!b.kind).length<CFG.maxShots;
+}
 export function useEquipment(g:Game,p:Tank,cmd:Input,killed:Set<number>){
   const held=cmd.fire, pressed=held&&p.triggerReleased;
   if(!held)p.triggerReleased=true;
@@ -132,7 +135,7 @@ export function useEquipment(g:Game,p:Tank,cmd:Input,killed:Set<number>){
   }
   const w=p.equipment;
   if(!w){
-    if(pressed&&g.balls.filter(b=>b.owner===p.id&&!b.kind).length<CFG.maxShots){
+    if(pressed&&hasNormalShotSlot(g,p.id)){
       p.triggerReleased=false;g.balls.push(makeShot(g,p));
     }
     return;

@@ -18,12 +18,27 @@ function grid(map:MapData){
   });
   const g={cols,rows,centers,edges};graphs.set(map,g);return g;
 }
+const cellIndex=(p:V,c:number,cols:number,rows:number)=>
+  Math.min(rows-1,Math.max(0,Math.floor(p.y/c)))*cols+Math.min(cols-1,Math.max(0,Math.floor(p.x/c)));
+export function nearbyMazeRoutes(map:MapData,from:V,maxSteps=2){
+  const {cols,rows,centers,edges}=grid(map);
+  if(!centers.length)return [];
+  const start=cellIndex(from,map.cell,cols,rows);
+  const routes=[{index:start,steps:0,first:centers[start]}],marked=new Set([start]);
+  for(let i=0;i<routes.length;i++){
+    const r=routes[i];
+    if(r.steps>=maxSteps)continue;
+    for(const index of edges[r.index]){
+      if(marked.has(index))continue;
+      marked.add(index);routes.push({index,steps:r.steps+1,first:r.steps===0?centers[index]:r.first});
+    }
+  }
+  return routes.map(({index,steps,first})=>({end:centers[index],first,steps}));
+}
 function path(map:MapData,from:V,to:V):V[]{
   const {cols,rows,centers,edges}=grid(map),c=map.cell;
   if(!centers.length)return [];
-  const cell=(p:V)=>Math.min(rows-1,Math.max(0,Math.floor(p.y/c)))*cols
-    +Math.min(cols-1,Math.max(0,Math.floor(p.x/c)));
-  const start=cell(from),goal=cell(to),parent=Array<number>(centers.length).fill(-1);
+  const start=cellIndex(from,c,cols,rows),goal=cellIndex(to,c,cols,rows),parent=Array<number>(centers.length).fill(-1);
   const q=[start];parent[start]=start;
   for(let i=0;i<q.length&&parent[goal]<0;i++)for(const next of edges[q[i]]){
     if(parent[next]<0){parent[next]=q[i];q.push(next);}
