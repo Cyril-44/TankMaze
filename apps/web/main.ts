@@ -2,6 +2,8 @@ import {PracticeBot} from '../../packages/core/src/bot';
 import {TANK_HULL,TANK_TREADS,TANK_SOLID,tankCorners} from '../../packages/core/src/tank-shape';
 import {WEAPONS,weaponStatus,laserPreview} from '../../packages/core/src/weapons';
 import Phaser from 'phaser';
+import {CLASSIC_SOUND} from './classic-sound';
+import {CRATE_ICONS} from './crate-icons';
 import {newGame,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
 import {RoomLink,type HostMessage} from './room';
 import {nextMaze} from '../../packages/core/src/maze';
@@ -24,8 +26,9 @@ let suspendedRound=1, suspendedGame:ReturnType<typeof newGame>|null=null, sendAt
 const playerName=(seat:number)=>mySeat===null&&offlineMode==='solo'&&seat===1?'陪练':names[seat];
 const messages:Record<string,string>={missing_room:'找不到这个房间，检查邀请码和服务器地址。',bad_code:'请输入 6 位邀请码。',room_full:'这间房已有两位玩家。',server_full:'服务器房间数已满。',invalid_message:'版本不匹配或消息无效。',invalid_input:'服务器拒绝了操作输入。'};
 
-let round=1, arenaMap=nextMaze(randomSeed());
-let gameState=newGame(arenaMap), debug=false, audio:AudioContext|null=null, muted=true;
+let round=1, arenaMap=nextMaze(randomSeed()), roundPause=0, suspendedPause=0;
+let gameState=newGame(arenaMap), debug=false, muted=true;
+const soundPool=new Map<keyof typeof CLASSIC_SOUND,HTMLAudioElement[]>();
 const clock=new FixedClock();
 const marks:{x:number;y:number;kind:string;frames:number}[]=[];
 const matchText=()=>{
@@ -45,7 +48,7 @@ const ui=()=>{
   updateMatchState(); $('#round-title').textContent=r===null?'':f;
   $('#round-overlay').hidden=remoteWaiting||r===null;
   refreshWeapons();
-  $('#next-round').textContent=mySeat!==null?'准备新回合 '+rematch+'/2':'再来一局 · R';
+  $('#next-round').textContent=mySeat!==null?'双方可按 R 提前换图 '+rematch+'/2':'下一局自动开始 · R 跳过';
 };
 function refreshWeapons(){
   for(const p of gameState.tanks){
@@ -66,7 +69,7 @@ function restart(clear=false){
     if(!remoteWaiting&&!clear){down.clear();sendLocalInput(performance.now(),true);link?.ready();}
     return;
   }
-  round=clear?1:round+1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,clear?[0,0]:gameState.score);bot=offlineMode==='solo'?new PracticeBot():null;clock.reset();down.clear();marks.length=0;ui();
+  roundPause=0;round=clear?1:round+1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,clear?[0,0]:gameState.score);bot=offlineMode==='solo'?new PracticeBot():null;clock.reset();down.clear();marks.length=0;ui();
 }
 function status(text:string){$('#room-status').textContent=text;}
 function lobbyButtons(){
@@ -91,7 +94,7 @@ function lobbyButtons(){
 }
 function leaveOnline(){
   if(suspendedGame){
-    gameState=suspendedGame;round=suspendedRound;marks.length=0;suspendedGame=null;
+    gameState=suspendedGame;round=suspendedRound;roundPause=suspendedPause;marks.length=0;suspendedGame=null;
   }
   link=null;roomCode='';mySeat=null;remoteWaiting=false;rematch=0;sendAt=-Infinity;lastInput='';
   down.clear(); clock.reset(); ui();lobbyButtons();
@@ -99,7 +102,7 @@ function leaveOnline(){
 function netMessage(m:HostMessage){
   if(m.type==='error'){status(messages[m.reason]??'操作没成功，请重试。');if(mySeat===null){const old=link;leaveOnline();old?.close();}return;}
   if(m.type==='joined'){
-    suspendedGame=gameState;suspendedRound=round;
+    suspendedGame=gameState;suspendedRound=round;suspendedPause=roundPause;
     roomCode=m.code;mySeat=m.seat;remoteWaiting=true;marks.length=0;down.clear();binding=null;controls();clock.reset();lobbyButtons();ui();
     status('你是 '+names[m.seat]+'。把邀请码发给队友。');return;
   }
@@ -134,7 +137,7 @@ function sendLocalInput(now:number,force=false){
   if(force||key!==lastInput||now-sendAt>=100){link.input(cmd);lastInput=key;sendAt=now;}
 }
 function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String(debug));$('#telemetry').hidden=!debug;}
-function readKeys(k:readonly string[]):Input{return {throttle:+down.has(k[0])-+down.has(k[1]),turn:+down.has(k[3])-+down.has(k[2]),fire:down.has(k[4])};}
+function readKeys(k:readonly string[]):Input{const forward=down.has(k[0]),back=down.has(k[1]);return {throttle:forward?(back ? .375 : 1):(back?-1:0),turn:+down.has(k[3])-+down.has(k[2]),fire:down.has(k[4])};}
 function read(i:number):Input{return readKeys(layouts[i]);}
 window.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.metaKey||e.altKey||e.target instanceof HTMLInputElement)return;
@@ -164,7 +167,7 @@ function selectMode(mode:OfflineMode){
   if(mode!==offlineMode){
     modeScores[offlineMode]=[...gameState.score];
     offlineMode=mode;
-    round=1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,modeScores[mode]);
+    roundPause=0;round=1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,modeScores[mode]);
     bot=mode==='solo'?new PracticeBot():null;
     down.clear();binding=null;clock.reset();marks.length=0;controls();ui();
   }
@@ -192,28 +195,69 @@ $('#next-round').onclick=()=>{restart();focusArena();};
 $('#reset').onclick=()=>{restart(true);focusArena();};
 $('#debug').onclick=()=>{flipDebug();focusArena();};
 $('#sound').onclick=()=>{
-  muted=!muted; if(!muted){audio??=new AudioContext();void audio.resume().catch(()=>{});}
+  muted=!muted;
+  if(muted)for(const pool of soundPool.values())for(const clip of pool)clip.pause();
+  else sfx({kind:'sound',sound:'pickup'});
   $('#sound').textContent=muted?'声音：关':'声音：开';
   $('#sound').setAttribute('aria-pressed',String(!muted));focusArena();
 };
 function sfx(e:GameEvent){
-  if(muted||!audio||!['fire','hit'].includes(e.kind))return;
-  const a=audio,o=a.createOscillator(),g=a.createGain(),t=a.currentTime;
-  o.type=e.kind==='fire'?'triangle':'sine';
-  o.frequency.setValueAtTime(e.kind==='fire'?285:130,t);
-  o.frequency.exponentialRampToValueAtTime(e.kind==='fire'?125:50,t+.09);
-  g.gain.setValueAtTime(.075,t);g.gain.exponentialRampToValueAtTime(.001,t+.10);
-  o.connect(g).connect(a.destination);o.start(t);o.stop(t+.11);
+  if(muted||!e.sound)return;
+  const key=e.sound, pool=soundPool.get(key)??[];
+  let audio=pool.find(a=>a.paused||a.ended);
+  if(!audio&&pool.length<3){audio=new Audio(CLASSIC_SOUND[key]);pool.push(audio);soundPool.set(key,pool);}
+  if(!audio)return;
+  audio.volume=(key==='bounceA'||key==='bounceB')?.18:.32;
+  audio.currentTime=0;
+  void audio.play().catch(()=>{});
 }
 function effect(e:GameEvent){
   sfx(e);
-  if((e.kind==='hit'||e.kind==='bounce'||e.kind==='pickup'||e.kind==='blast')&&e.x!==undefined&&e.y!==undefined)marks.push({x:e.x,y:e.y,kind:e.kind,frames:24});
+  if((e.kind==='hit'||e.kind==='bounce'||e.kind==='pickup'||e.kind==='blast'||e.kind==='skid')&&e.x!==undefined&&e.y!==undefined)marks.push({x:e.x,y:e.y,kind:e.kind,frames:24});
 }
 class Arena extends Phaser.Scene{
   private art!:Phaser.GameObjects.Graphics;
+  private crateSprites:Phaser.GameObjects.Image[]=[];
+  private size='';
+  private smokeTick=-1;
+  private smokeRound='';
+  private smoke:{x:number;y:number;vx:number;vy:number;born:number;color:number;phase:number}[]=[];
+  private smokeTrail(g:typeof gameState){
+    const key=[round,g.map.width,g.map.height,(g.map as {seed?:number}).seed,mySeat,offlineMode].join('/');
+    if(key!==this.smokeRound||g.tick<this.smokeTick){this.smoke.length=0;this.smokeTick=-1;this.smokeRound=key;}
+    if(g.tick-this.smokeTick>=2&&g.result===null){
+      this.smokeTick=g.tick;
+      this.smoke=this.smoke.filter(s=>g.tick-s.born<28);
+      for(const b of g.balls)if(b.kind==='homing'){
+        const v=Math.hypot(b.vx,b.vy)||1,dx=b.vx/v,dy=b.vy/v;
+        const phase=((g.tick*11+(b.spawned??0)*7)%15-7)*.28;
+        this.smoke.push({x:b.x-dx*7-dy*phase,y:b.y-dy*7+dx*phase,
+          vx:-dx*.38-dy*phase*.06,vy:-dy*.38+dx*phase*.06,
+          born:g.tick,color:b.homeTarget===undefined?0x8c8984:colors[b.homeTarget],phase});
+      }
+    }
+    for(const puff of this.smoke){
+      const age=g.tick-puff.born, fade=Math.max(0,1-age/28);
+      const x=puff.x+puff.vx*age,y=puff.y+puff.vy*age,r=2.4+.17*age;
+      this.art.fillStyle(puff.color,fade*.76).fillCircle(x,y,r);
+      this.art.fillStyle(puff.color,fade*.26).fillCircle(x+1.1,y-1.25,r*1.42);
+    }
+  }
+  preload(){
+    for(const [kind,svg] of Object.entries(CRATE_ICONS))
+      this.load.svg('crate-'+kind,'data:image/svg+xml;base64,'+btoa(svg));
+  }
   create(){this.art=this.add.graphics();this.game.canvas.tabIndex=0;this.game.canvas.setAttribute('aria-label','双人坦克迷宫');this.game.canvas.addEventListener('pointerdown',()=>this.game.canvas.focus());this.draw();}
   draw(){
     const a=this.art,g=gameState,{width:w,height:h,cell,walls}=g.map;
+    const size=w+'x'+h;
+    if(this.size!==size){
+      const arena=$('#arena');
+      arena.style.aspectRatio=w+' / '+h;
+      arena.style.width='min(100%, calc(70vh * '+(w/h)+'))';
+      this.scale.setGameSize(w,h);
+      this.size=size;
+    }
     a.clear().fillStyle(0xf4ead0).fillRect(0,0,w,h);
     for(let y=0;y<h;y+=cell)for(let x=0;x<w;x+=cell){
       a.fillStyle((x/cell+y/cell)%2?0xf2e7cc:0xeee1c2).fillRect(x,y,cell,cell);
@@ -227,25 +271,19 @@ class Arena extends Phaser.Scene{
       if(r.w>r.h)a.fillStyle(0x737464).fillRect(r.x,r.y,r.w,1.5);
       else a.fillStyle(0x737464).fillRect(r.x,r.y,1.5,r.h);
     }
-    for(const crate of g.arsenal.crates){
-      const {x,y}=crate, ink=WEAPONS[crate.kind].color;
-      a.fillStyle(0x554c38,.24).fillRoundedRect(x-12,y-9,24,23,4);
-      a.fillStyle(0xf5dd9f).fillRoundedRect(x-12,y-12,24,24,4);
-      a.lineStyle(2,ink).strokeRoundedRect(x-12,y-12,24,24,4);
-      switch(crate.kind){
-        case 'laser': a.lineStyle(2,ink).lineBetween(x-7,y+6,x-1,y-5).lineBetween(x-1,y-5,x+3,y+2).lineBetween(x+3,y+2,x+8,y-7);break;
-        case 'frag': for(let i=0;i<6;i++)a.lineStyle(2,ink).lineBetween(x,y,x+7*Math.cos(i*Math.PI/3),y+7*Math.sin(i*Math.PI/3));break;
-        case 'gatling': for(const j of [-4,0,4])a.lineStyle(2,ink).lineBetween(x-7,y+j,x+7,y+j);break;
-        case 'homing':a.lineStyle(2,ink).strokeCircle(x,y,7);a.fillStyle(ink).fillCircle(x,y,2.5);break;
-        case 'deathRay':a.lineStyle(3,ink).lineBetween(x-7,y,x+7,y).lineBetween(x+2,y-4,x+7,y).lineBetween(x+2,y+4,x+7,y);break;
-        case 'mine':a.fillStyle(ink).fillCircle(x,y,5);a.lineStyle(1,ink).strokeCircle(x,y,8);break;
-        case 'remote':a.lineStyle(2,ink).lineBetween(x-6,y+5,x+2,y-5).lineBetween(x+2,y-5,x+7,y+3);a.fillStyle(ink).fillCircle(x+6,y-7,2);break;
-      }
+    for(let i=0;i<Math.max(this.crateSprites.length,g.arsenal.crates.length);i++){
+      const c=g.arsenal.crates[i];
+      const icon=this.crateSprites[i]??(this.crateSprites[i]=this.add.image(0,0,'crate-'+c.kind).setDepth(1));
+      icon.setVisible(!!c);
+      if(c)icon.setPosition(c.x,c.y).setTexture('crate-'+c.kind).setDisplaySize(.40*cell,.40*cell);
     }
     for(const m of g.arsenal.mines){
-      a.fillStyle(0x34372c).fillCircle(m.x,m.y,6);
-      a.lineStyle(1,0x697a47).strokeCircle(m.x,m.y,8);
-      if(g.tick%22<13)a.fillStyle(m.blastAt===null?(m.armed?0x88a94e:0x8e7650):0xe95937).fillCircle(m.x,m.y,2.5);
+      const visible=m.armed||g.tick<m.landAt;
+      const opacity=visible?1:.28;
+      a.fillStyle(0x34372c,opacity).fillCircle(m.x,m.y,7);
+      a.lineStyle(1,colors[m.owner],opacity).strokeCircle(m.x,m.y,8);
+      a.fillStyle(m.blastAt===null?(m.armed?0x8bac66:0xceb981):0xeb4c32,opacity)
+        .fillCircle(m.x,m.y,2+(m.blastAt!==null&&g.tick%10<5?1.7:0));
     }
     for(const tank of g.tanks){
       if(mySeat!==null&&mySeat!==tank.id||mySeat===null&&offlineMode==='solo'&&tank.id===1)continue;
@@ -259,9 +297,11 @@ class Arena extends Phaser.Scene{
       }
     }
     for(const beam of g.arsenal.beams){
-      const opacity=Math.min(1,(beam.until-g.tick)/13);
-      a.lineStyle(8,beam.color,.20*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
-      a.lineStyle(3,beam.color,.9*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+      const death=beam.kind==='deathRay', opacity=Math.min(1,(beam.until-g.tick)/(death?33:12));
+      const color=beam.owner===undefined?beam.color:colors[beam.owner];
+      a.lineStyle(death?12:5,color,.32*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+      a.lineStyle(death?6:2.8,color,.95*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+      a.lineStyle(death?2.5:1.15,0xffffff,.85*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
     }
     for(const p of g.tanks){
       if(!p.alive)continue;
@@ -280,23 +320,49 @@ class Arena extends Phaser.Scene{
       a.fillStyle(0x2d342a).fillCircle(p.x-.6,p.y,7.1);
       a.fillStyle(colors[p.id]).fillCircle(p.x-.8,p.y-.6,5);
       if(p.equipment)a.lineStyle(1.5,WEAPONS[p.equipment.kind].color,.8).strokeCircle(p.x,p.y,20);
-      if(p.equipment?.kind==='deathRay'&&p.equipment.chargeAt!==null)
-        a.lineStyle(2,WEAPONS.deathRay.color,.65).lineBetween(p.x,p.y,p.x+36*Math.cos(p.angle),p.y+36*Math.sin(p.angle));
+      if(p.equipment?.kind==='deathRay'&&p.equipment.ray&&p.equipment.chargeAt!==null){
+        const {x,y}=p.equipment.ray.origin,r=2+Math.max(0,1-(p.equipment.chargeAt-g.tick)/36)*10;
+        a.fillStyle(colors[p.id],.45).fillCircle(x,y,r);
+        a.fillStyle(0xffffff,.9).fillCircle(x,y,r*.55);
+      }
       if(debug)for(const part of TANK_SOLID)a.lineStyle(1,0xfff4ae,1).strokePoints(tankCorners(p,part),true);
     }
+    this.smokeTrail(g);
     for(const b of g.balls){
-      a.fillStyle(colors[b.owner],.44).fillCircle(b.x,b.y,5.6);
+      if(b.kind!=='homing')a.fillStyle(colors[b.owner],.44).fillCircle(b.x,b.y,5.6);
       const kind=b.kind, ink=kind&&kind!=='shard'?WEAPONS[kind].color:0x322c22;
-      a.fillStyle(ink).fillCircle(b.x,b.y,kind==='shard'?2.5:CFG.ballRadius);
-      if(kind==='remote'||kind==='homing'){
-        const v=Math.hypot(b.vx,b.vy);
-        a.lineStyle(2,ink,.8).lineBetween(b.x,b.y,b.x-10*b.vx/v,b.y-10*b.vy/v);
-      }
+      if(kind==='homing'){
+        const speed=Math.hypot(b.vx,b.vy)||1, dx=b.vx/speed,dy=b.vy/speed;
+        const xy=(x:number,y:number)=>({x:b.x+x*dx-y*dy,y:b.y+x*dy+y*dx});
+        const polygon=(color:number,coords:number[][])=>a.fillStyle(color).fillPoints(coords.map(([x,y])=>xy(x,y)),true);
+        polygon(0x292d2a,[[8.2,0],[4.9,-2.5],[-3.5,-2.5],[-6.4,-4.5],[-6.4,4.5],[-3.5,2.5],[4.9,2.5]]);
+        polygon(0xd9d4c5,[[6.7,0],[4.3,-1.65],[-4.8,-1.65],[-4.8,1.65],[4.3,1.65]]);
+        polygon(colors[b.owner],[[1.2,-1.65],[-1,-1.65],[-1,1.65],[1.2,1.65]]);
+        a.fillStyle(0xffba61,.85).fillCircle(b.x-dx*6.6,b.y-dy*6.6,1.25);
+      }else if(kind==='remote'||kind==='gatling'){
+        const v=Math.hypot(b.vx,b.vy)||1,dx=b.vx/v,dy=b.vy/v, px=-dy,py=dx;
+        a.lineStyle(kind==='gatling'?1.4:2.6,colors[b.owner],.76)
+          .lineBetween(b.x-dx*3,b.y-dy*3,b.x-dx*(kind==='gatling'?8:12),b.y-dy*(kind==='gatling'?8:12));
+        a.fillStyle(0x302f2b).fillPoints([
+          {x:b.x+5*dx,y:b.y+5*dy},{x:b.x-4*dx+2.6*px,y:b.y-4*dy+2.6*py},
+          {x:b.x-4*dx-2.6*px,y:b.y-4*dy-2.6*py},
+        ],true);
+      }else if(kind==='frag'){
+        a.fillStyle(0x393431).fillCircle(b.x,b.y,5.1);
+        a.lineStyle(1.3,0x9ea09a).strokeCircle(b.x,b.y,4.2);
+        a.fillStyle(g.tick%16<8?0xffaa69:0x8d4130).fillCircle(b.x,b.y,1.8);
+      }else a.fillStyle(ink).fillCircle(b.x,b.y,kind==='shard'?1.7:CFG.ballRadius);
       if(debug)a.lineStyle(1,shades[b.owner],.85).lineBetween(b.x,b.y,b.x+b.vx*.03,b.y+b.vy*.03);
     }
     for(const m of marks){
       const age=24-m.frames;
-      if(m.kind==='bounce'&&!debug){
+      if(m.kind==='skid'){
+        const fade=Math.max(0,1-age/18);
+        for(let i=0;i<4;i++){
+          const direction=(i+1)*1.6+m.x*.08+m.y*.033,len=1+age*.35;
+          a.fillStyle(0x867b67,fade*.25).fillCircle(m.x+Math.cos(direction)*len,m.y+Math.sin(direction)*len,1.2+age*.12);
+        }
+      }else if(m.kind==='bounce'&&!debug){
         if(age<10)a.lineStyle(1,0xab502d,.5*(1-age/10)).strokeCircle(m.x,m.y,3+age*.7);
       }else a.lineStyle(2,m.kind==='hit'||m.kind==='blast'?0xad4426:0x2f7354,Math.min(.85,m.frames/17)).strokeCircle(m.x,m.y,4+age*.65);
     }
@@ -306,6 +372,10 @@ class Arena extends Phaser.Scene{
       for(const m of marks)m.frames--;
       while(marks[0]&&marks[0].frames<=0)marks.shift();
       if(mySeat===null){
+        if(gameState.result!==null){
+          if(++roundPause>=CFG.roundPauseTicks)restart();
+          return;
+        }
         tick(gameState,bot?[readKeys(onlineKeys),bot.input(gameState)]:[read(0),read(1)]);
         for(const e of gameState.events){effect(e);if(e.kind==='round')ui();}
         if(gameState.settleAt!==null)updateMatchState();

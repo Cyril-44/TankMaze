@@ -2,14 +2,14 @@ import { createServer } from 'node:http';
 import { randomInt, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer, WebSocket } from 'ws';
-import { DT, idle, newGame, tick } from '../packages/core/src/index.ts';
+import { CFG, DT, idle, newGame, tick } from '../packages/core/src/index.ts';
 import { nextMaze } from '../packages/core/src/maze.ts';
 
 const V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
-export function makeServer({html,autoTick=true,now=()=>performance.now()}={}){
+export function makeServer({html,autoTick=true,now=()=>performance.now(),selectMap=nextMaze}={}){
   if(!html)throw new Error('No built page. Run npm run build first.');
   const rooms=new Map(), sessions=new Map();
   const http=createServer((req,res)=>{
@@ -44,7 +44,8 @@ export function makeServer({html,autoTick=true,now=()=>performance.now()}={}){
     r.events=[];
   };
   function start(r){
-    const map=nextMaze(seed(),r.game?.map);
+    const map=selectMap(seed(),r.game?.map);
+    r.nextRoundAt=null;
     r.game=newGame(map,r.score);r.events=[];r.round++;r.ready.clear();
     for(const s of r.seats)if(s)s.input=zero();
     state(r);
@@ -59,7 +60,7 @@ export function makeServer({html,autoTick=true,now=()=>performance.now()}={}){
     const r=s.room;
     if(!r)return;
     r.seats[s.seat]=null;s.room=null;s.input=zero();
-    r.game=null;r.events=[];r.ready.clear();
+    r.game=null;r.events=[];r.nextRoundAt=null;r.ready.clear();
     if(r.seats.every(p=>!p))rooms.delete(r.code);
     else {for(const p of r.seats)if(p)p.input=zero(); waiting(r);}
   }
@@ -80,7 +81,7 @@ export function makeServer({html,autoTick=true,now=()=>performance.now()}={}){
       case 'create': {
         if(s.room)return fail(s,'already_in_room');
         if(rooms.size>=20)return fail(s,'server_full');
-        const code=uniqueCode(),r={code,seats:[null,null],ready:new Set(),round:0,score:[0,0],game:null,events:[]};
+        const code=uniqueCode(),r={code,seats:[null,null],ready:new Set(),round:0,score:[0,0],game:null,events:[],nextRoundAt:null};
         rooms.set(code,r);enter(s,r,0);return;
       }
       case 'join': {
@@ -94,7 +95,7 @@ export function makeServer({html,autoTick=true,now=()=>performance.now()}={}){
       }
       case 'input': {
         if(!s.room?.game)return;
-        if(!Number.isSafeInteger(m.seq)||m.seq<0||![-1,0,1].includes(m.throttle)||![-1,0,1].includes(m.turn)||typeof m.fire!=='boolean')
+        if(!Number.isSafeInteger(m.seq)||m.seq<0||![-1,0,.375,1].includes(m.throttle)||![-1,0,1].includes(m.turn)||typeof m.fire!=='boolean')
           return fail(s,'invalid_input');
         if(m.seq<=s.input.seq)return;
         s.input={seq:m.seq,throttle:m.throttle,turn:m.turn,fire:m.fire,at};return;
@@ -121,11 +122,12 @@ export function makeServer({html,autoTick=true,now=()=>performance.now()}={}){
     ++ticks;
     for(const r of rooms.values()){
       if(!r.game)continue;
+      if(r.nextRoundAt!==null&&ticks>=r.nextRoundAt){start(r);continue;}
       const old=r.game.result, oldSettleAt=r.game.settleAt, at=now();
       if(old===null){
         tick(r.game,r.seats.map(s=>s&&at-s.input.at<=500?s.input:idle));
         r.events.push(...r.game.events);
-        if(r.game.result!==null)r.score=[...r.game.score];
+        if(r.game.result!==null){r.score=[...r.game.score];r.nextRoundAt=ticks+CFG.roundPauseTicks;}
       }
       if(oldSettleAt===null&&r.game.settleAt!==null)r.ready.clear();
       if(ticks%3===0||old!==r.game.result||oldSettleAt!==r.game.settleAt)state(r);

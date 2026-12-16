@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
+import { CFG, makeMap } from '../packages/core/src/index.ts';
 import { makeServer } from './server.mjs';
 function client(base,origin=base){
   const ws=new WebSocket(base.replace('http:','ws:')+'/ws',{origin});
@@ -25,7 +26,10 @@ const state=(round)=>m=>m.type==='state'&&m.round===round;
 const input=(seq,throttle,fire=false)=>({type:'input',seq,throttle,turn:0,fire});
 test('two real sockets: invite, capacity, authority, input expiry, 10 scored rounds and disconnect',async()=>{
  let now=0;
- const app=makeServer({html:'<!doctype html><title>online</title>',autoTick:false,now:()=>now});
+ let mapNo=0;
+ const selectMap=()=>{const m=++mapNo;return {...makeMap(5+m%4,4+m%3,[],[[1,2,1]],[
+   {x:38,y:38,angle:0},{x:270,y:38,angle:Math.PI}]),seed:m};};
+ const app=makeServer({selectMap,html:'<!doctype html><title>online</title>',autoTick:false,now:()=>now});
  await new Promise((resolve,reject)=>{app.http.once('error',reject);app.http.listen(0,'127.0.0.1',resolve);});
  const base='http://127.0.0.1:'+app.http.address().port;
  try {
@@ -69,7 +73,8 @@ test('two real sockets: invite, capacity, authority, input expiry, 10 scored rou
      if(round===10)break;
      a.queue.length=0;b.queue.length=0;
      a.send({type:'ready'});const ready=await b.wait(m=>state(round)(m)&&m.ready===1);assert.equal(ready.round,round);
-     b.send({type:'ready'});
+     if(round===1){advance(CFG.roundPauseTicks+2);}
+     else b.send({type:'ready'});
      const next=await a.wait(state(round+1));assert.deepEqual(next,await b.wait(state(round+1)));
      assert.notDeepEqual(next.game.map.walls,endA.game.map.walls);
      assert.notEqual(next.game.map.seed,oldSeed);

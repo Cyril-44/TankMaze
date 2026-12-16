@@ -55,3 +55,16 @@ test('wall clearance never pushes a nearby opponent or permits chassis overlap',
   }
   assert.deepEqual(other,snapshot);
 });
+
+test('unobstructed turning matches five Flash turn-then-move substeps per frame',()=>{
+ const start={x:100,y:100,angle:.17};
+ for(const [turn,throttle,speed] of [[1,1,CFG.speed],[-1,-1,-CFG.reverse]]){
+   let actual={...start}, ref={...start};
+   for(let i=0;i<25;i++){
+     ref.angle+=turn*2*Math.PI/180;
+     ref.x+=Math.cos(ref.angle)*speed/125;ref.y+=Math.sin(ref.angle)*speed/125;
+   }
+   for(let i=0;i<12;i++)actual=driveTank(actual,{...idle,throttle,turn},map);
+   close(actual.x,ref.x);close(actual.y,ref.y);close(actual.angle,ref.angle);
+ }
+});

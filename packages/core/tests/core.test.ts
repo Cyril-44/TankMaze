@@ -63,6 +63,8 @@ test('10 consecutive rounds finish, score once, then clear all transient state',
 });
 test('same-tick mutual kill is consistently a draw',()=>{
  const g=newGame(box);g.balls=[ball(208,45,1000,0),ball(62,45,-1000,0,1)];tick(g,[idle,idle]);
+ assert.equal(g.settleAt,g.tick+CFG.lastStandTicks);
+ for(let i=0;i<CFG.lastStandTicks;i++)tick(g,[idle,idle]);
  assert.equal(g.result,'draw'); assert.deepEqual(g.score,[0,0]);
 });
 test('same tick inputs give identical state and events at 30, 60 and 120 Hz',()=>{
@@ -161,12 +163,14 @@ test('last survivor can still move and is not scored until the full three second
 test('a projectile already in flight can kill the last survivor and make a draw',()=>{
  const g=newGame(box,[2,3]);g.balls=[ball(208,45,1000,0),ball(115,45,-171,1,1)];
  tick(g,[idle,idle]);assert.equal(g.result,null);assert.equal(g.balls.length,1);
- for(let i=0;i<30&&g.result===null;i++)tick(g,[idle,idle]);
+ for(let i=0;i<CFG.lastStandTicks+30&&g.result===null;i++)tick(g,[idle,idle]);
  assert.equal(g.result,'draw');assert.deepEqual(g.score,[2,3]);
 });
-test('a hit on the grace deadline counts as draw, and bullets stop after settlement',()=>{
+test('a hit on the grace deadline makes a draw and restarts the freeze countdown',()=>{
  const g=enterLastStand();const end=g.settleAt!;
  while(g.tick<end-1)tick(g,[idle,idle]);
  g.balls=[ball(68,45,-1000,0,1)];tick(g,[idle,idle]);
- assert.equal(g.tick,end);assert.equal(g.result,'draw');assert.equal(g.balls.length,0);assert.deepEqual(g.score,[2,3]);
+ assert.equal(g.tick,end);assert.equal(g.result,null);assert.equal(g.settleAt,end+CFG.lastStandTicks);
+ while(g.result===null)tick(g,[idle,idle]);
+ assert.equal(g.result,'draw');assert.equal(g.tick,end+CFG.lastStandTicks);assert.deepEqual(g.score,[2,3]);
 });

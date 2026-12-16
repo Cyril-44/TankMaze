@@ -1,6 +1,6 @@
 import {tankHitTime} from './tank-shape.ts';
-import {chasePoint} from './maze-route.ts';
-import {CFG, DT, HZ, advance, firstWall, type Ball, type Game, type Input, type Tank, type V} from './index.ts';
+import {classicHomingGuide} from './maze-route.ts';
+import {CFG, DT, HZ, advance, firstWall, type Ball, type Game, type Input, type SoundCue, type Tank, type V} from './index.ts';
 
 export const WEAPONS = {
   laser:{label:'激光', glyph:'↯',color:0x158eae, ammo:1},
@@ -13,15 +13,18 @@ export const WEAPONS = {
 } as const;
 export type Weapon=keyof typeof WEAPONS;
 export type Projectile='frag'|'homing'|'remote'|'gatling'|'shard';
-export type Equipment={kind:Weapon;ammo:number;chargeAt:number|null;nextAt:number;spun:boolean};
-export type Mine=V & {owner:number;armed:boolean;contact:boolean;blastAt:number|null;expires:number};
+export type Equipment={kind:Weapon;ammo:number;chargeAt:number|null;nextAt:number;spun:boolean; ray?:Ray};
+export type Mine=V & {owner:number;armed:boolean;contact:boolean;blastAt:number|null;landAt:number;vx:number;vy:number};
 export type Crate=V & {kind:Weapon};
-export type Beam={from:V;to:V;color:number;until:number};
+export type Beam={from:V;to:V;color:number;until:number;owner?:number;kind?:'laser'|'deathRay';born?:number};
+type Ray={owner:number;kind:'laser'|'deathRay';origin:V;angle:number;radius:number;target?:V};
+type Laser=Ray & { tip:V; left:number; traveled:number };
 export type Arsenal={
-  enabled:boolean; rng:number; nextCrate:number; crates:Crate[]; mines:Mine[]; beams:Beam[];
+  enabled:boolean; rng:number; nextCrate:number; crates:Crate[]; mines:Mine[]; beams:Beam[]; lasers:Laser[];
 };
 const keys=Object.keys(WEAPONS) as Weapon[];
 const near=(a:V,b:V,r:number)=>Math.hypot(a.x-b.x,a.y-b.y)<=r;
+export const GATLING_SPREAD=5.5*Math.PI/180;
 const frames=(n:number)=>Math.round(n*HZ/25);
 const delta=(a:number,b:number)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 const clamp=(v:number,c:number)=>Math.max(-c,Math.min(c,v));
@@ -29,7 +32,7 @@ const norm=(a:number)=>({x:Math.cos(a),y:Math.sin(a)});
 export function equip(kind:Weapon):Equipment{return {kind,ammo:WEAPONS[kind].ammo,chargeAt:null,nextAt:0,spun:false};}
 function random(a:Arsenal){a.rng=(Math.imul(a.rng,1664525)+1013904223)>>>0;return a.rng/4294967296;}
 export function newArsenal(seed:number|undefined):Arsenal{
-  const a={enabled:seed!==undefined,rng:(seed??1)^0x6c8e9cf5,nextCrate:0,crates:[],mines:[],beams:[]};
+  const a={enabled:seed!==undefined,rng:(seed??1)^0x6c8e9cf5,nextCrate:0,crates:[],mines:[],beams:[],lasers:[]};
   a.nextCrate=frames(350+Math.floor(random(a)*200));return a;
 }
 function pickups(g:Game){
@@ -47,23 +50,26 @@ function pickups(g:Game){
       }
       if(choices.length){
         const p=choices[Math.floor(random(a)*choices.length)],kind=keys[Math.floor(random(a)*keys.length)];
-        a.crates.push({...p,kind});
+        a.crates.push({...p,kind});g.events.push({kind:'sound',sound:'crate',...p});
       }
     }
   }
   a.crates=a.crates.filter(c=>{
-    const t=g.tanks.find(t=>t.alive&&!t.equipment&&!g.balls.some(b=>b.owner===t.id&&(b.kind==='frag'||b.kind==='remote'))&&near(t,c,26));
+    const t=g.tanks.find(t=>t.alive&&!t.equipment&&!activeBeam(g,t.id)&&!g.balls.some(b=>b.owner===t.id&&(b.kind==='frag'||b.kind==='remote'))&&near(t,c,26));
     if(!t)return true;
     t.equipment=equip(c.kind);
-    g.events.push({kind:'pickup',x:c.x,y:c.y,player:t.id});return false;
+    g.events.push({kind:'pickup',x:c.x,y:c.y,player:t.id,sound:'pickup'});return false;
   });
 }
 export function beginEquipmentTick(g:Game){
   g.arsenal.beams=g.arsenal.beams.filter(b=>b.until>g.tick);
 }
 export function collectEquipment(g:Game){pickups(g);}
+function activeBeam(g:Game,id:number){
+  return g.arsenal.lasers.some(l=>l.owner===id)||g.arsenal.beams.some(b=>b.kind==='deathRay'&&b.owner===id);
+}
 export function immobilized(g:Game,t:Tank){
-  return t.equipment?.kind==='deathRay'&&t.equipment.chargeAt!==null||g.balls.some(b=>b.owner===t.id&&b.kind==='remote');
+  return activeBeam(g,t.id)|| t.equipment?.kind==='deathRay'&&t.equipment.chargeAt!==null||g.balls.some(b=>b.owner===t.id&&b.kind==='remote');
 }
 export function makeShot(g:Game,p:Tank,kind?:Projectile,heading=p.angle):Ball{
   const face=norm(heading),muzzle={x:face.x*CFG.muzzle,y:face.y*CFG.muzzle};
@@ -71,58 +77,136 @@ export function makeShot(g:Game,p:Tank,kind?:Projectile,heading=p.angle):Ball{
   const f=blocked?Math.max(0,blocked.t-2e-5/CFG.muzzle):1;
   const speed=kind==='gatling'?CFG.shotSpeed*5.5/4.5:CFG.shotSpeed;
   const shot:Ball={x:p.x+muzzle.x*f,y:p.y+muzzle.y*f,vx:speed*face.x,vy:speed*face.y,owner:p.id,
-    life:kind==='gatling'?frames(125):CFG.shotTicks,armed:false,...(kind?{kind,spawned:g.tick}:{})};
-  g.events.push({kind:'fire',x:shot.x,y:shot.y,player:p.id});return shot;
+    life:kind==='gatling'?frames(125):CFG.shotTicks,armed:kind==='homing'||kind==='remote'||kind==='frag',spawned:g.tick,...(kind?{kind}:{}),...(kind==='remote'?{controlAngle:heading}:{})};
+  const sound:SoundCue=kind==='shard'||!kind?'cannon':kind;
+  g.events.push({kind:'fire',x:shot.x,y:shot.y,player:p.id,sound});return shot;
 }
 function explode(g:Game,p:V,owner:number,count:number){
-  g.events.push({kind:'blast',x:p.x,y:p.y});
+  g.events.push({kind:'blast',x:p.x,y:p.y,sound:'blast'});
   for(let i=0;i<count;i++){
-    const a=norm(2*Math.PI*i/count+(g.tick%9)*.049);
-    const speed=CFG.shotSpeed*1.8;
-    g.balls.push({x:p.x,y:p.y,vx:a.x*speed,vy:a.y*speed,life:frames(8),owner,armed:true,kind:'shard',spawned:g.tick});
+    const a=norm(random(g.arsenal)*2*Math.PI), scale=g.map.cell/50*25;
+    const vx=a.x*(4+4.5*(1-random(g.arsenal)))*scale;
+    const vy=a.y*(4+4.5*(1-random(g.arsenal)))*scale;
+    // The fragment flies until it hits a wall, not a tiny radius around the blast.
+    const life=Math.ceil(Math.hypot(g.map.width,g.map.height)/Math.hypot(vx,vy)*HZ)+2;
+    g.balls.push({x:p.x,y:p.y,vx,vy,life,owner,armed:true,kind:'shard',spawned:g.tick});
   }
 }
-export function explodeFrag(g:Game,p:Ball){explode(g,p,p.owner,16);}
-function traceBeam(g:Game,t:Tank,pierce:boolean){
-  const victims=new Set<number>(), segments:Beam[]=[];
-  const face=norm(t.angle),p={x:t.x,y:t.y};
-  const color=pierce?WEAPONS.deathRay.color:WEAPONS.laser.color;
-  let remaining=pierce?Math.hypot(g.map.width,g.map.height):g.map.cell*70/50*8;
-  let dir=face;
-  for(let bounce=0;bounce<25&&remaining>.01;bounce++){
-    const d={x:dir.x*remaining,y:dir.y*remaining};
-    const hit=firstWall(p,d,0.01,pierce?g.map.walls.slice(0,4):g.map.walls);
-    let fraction=hit?.t??1, victim:Tank|undefined;
-    for(const u of g.tanks){
-      if(!u.alive||(u.id===t.id&&bounce===0))continue;
-      const s=tankHitTime(p,d,0,u);
-      if(s!==null&&s<=fraction){
-        if(pierce)victims.add(u.id);
-        else {victim=u;fraction=s;}
+export function explodeFrag(g:Game,p:Ball){explode(g,p,p.owner,40);}
+function laserStart(g:Game,t:Tank):Laser{
+  const dir=norm(t.angle), d={x:dir.x*CFG.muzzle,y:dir.y*CFG.muzzle};
+  const wall=firstWall(t,d,.01,g.map.walls),tip={x:t.x,y:t.y};
+  advance(tip,d,wall?Math.max(0,wall.t-1e-5/CFG.muzzle):1);
+  return {owner:t.id,kind:'laser',origin:{...tip},tip,angle:t.angle,radius:0,left:g.map.cell*70/50*8,traveled:0};
+}
+function traceLaser(g:Game,l:Laser,budget:number){
+  const segments:Beam[]=[],color=WEAPONS.laser.color;
+  let victim:number|undefined;
+  for(let i=0;i<32&&budget>1e-6&&l.left>1e-6;i++){
+    const dir=norm(l.angle),len=Math.min(budget,l.left),d={x:dir.x*len,y:dir.y*len};
+    const wall=firstWall(l.tip,d,.01,g.map.walls);
+    let f=wall?.t??1;
+    // Classic suppresses collision for the first seven one-pixel ray samples.
+    const safe=Math.max(0,(g.map.cell*7/50-l.traveled)/len);
+    if(safe<=f){
+      const from={x:l.tip.x+d.x*safe,y:l.tip.y+d.y*safe};
+      for(const t of g.tanks)if(t.alive){
+        const n=tankHitTime(from,{x:d.x*(1-safe),y:d.y*(1-safe)},0,t);
+        if(n===null)continue;
+        const hit=safe+n*(1-safe);
+        if(hit<f-1e-8||!wall&&hit<=f){f=hit;victim=t.id;}
       }
     }
-    const from={...p};advance(p,d,fraction);
-    segments.push({from,to:{...p},color,until:g.tick+frames(pierce?30:8)});
-    if(victim){victims.add(victim.id);break;}
-    if(!hit||pierce)break;
-    const a=2*(dir.x*hit.n.x+dir.y*hit.n.y);
-    dir={x:dir.x-a*hit.n.x,y:dir.y-a*hit.n.y};advance(p,hit.n,1e-4);remaining*=1-fraction;
+    const from={...l.tip};advance(l.tip,d,f);
+    const n=len*f;budget-=n;l.left-=n;l.traveled+=n;
+    segments.push({from,to:{...l.tip},color,until:0,owner:l.owner,kind:'laser',born:g.tick});
+    if(victim!==undefined){l.left=0;break;}
+    if(!wall)break;
+    const a=2*(dir.x*wall.n.x+dir.y*wall.n.y);
+    l.angle=Math.atan2(dir.y-a*wall.n.y,dir.x-a*wall.n.x);
+    advance(l.tip,wall.n,1e-4);
   }
-  return {segments,victims};
+  return {segments,victim};
 }
-export function laserPreview(g:Game,t:Tank):Beam[]{
-  return !t.alive||t.equipment?.kind!=='laser'||g.result!==null?[]:traceBeam(g,t,false).segments;
+export function laserPlan(g:Game,t:Tank){
+  if(!t.alive||t.equipment?.kind!=='laser'||g.result!==null)return {segments:[],victim:undefined};
+  const laser=laserStart(g,t);
+  return traceLaser(g,laser,laser.left);
 }
-function beam(g:Game,t:Tank,pierce:boolean,killed:Set<number>){
-  const {segments,victims}=traceBeam(g,t,pierce);
-  g.arsenal.beams.push(...segments);
-  for(const id of victims)killed.add(id);
+export function laserPreview(g:Game,t:Tank):Beam[]{return laserPlan(g,t).segments;}
+function deathRayStart(g:Game,t:Tank):Ray{
+  const face=norm(t.angle),origin={x:t.x+face.x*CFG.muzzle,y:t.y+face.y*CFG.muzzle};
+  const dot=(u:V,v:V)=>u.x*v.x+u.y*v.y;
+  const other=g.tanks.filter(o=>o.alive&&o.id!==t.id)
+    .map(o=>({x:o.x-origin.x,y:o.y-origin.y})).filter(v=>dot(face,v)>0)
+    .sort((a,b)=>dot(a,a)-dot(b,b))[0];
+  const side=other?dot(other,{x:-face.y,y:face.x}):0;
+  const radius=Math.abs(side)<1e-5||!other?0:
+    Math.sign(side)*Math.max(650*g.map.cell/50,Math.abs(dot(other,other)/(2*side)));
+  return {kind:'deathRay',owner:t.id,origin,angle:t.angle,radius, ...(other?{target:{x:origin.x+other.x,y:origin.y+other.y}}:{})};
+}
+function deathRayBeams(g:Game,ray:Ray){
+  const {origin,angle,radius}=ray, dir=norm(angle), perp={x:-dir.y,y:dir.x},length=Math.hypot(g.map.width,g.map.height)*1.4;
+  const arc=(d:number)=>{
+    if(!radius)return {x:origin.x+dir.x*d,y:origin.y+dir.y*d};
+    const a=d/radius,x=radius*Math.sin(a),y=radius*(1-Math.cos(a));
+    return {x:origin.x+dir.x*x+perp.x*y,y:origin.y+dir.y*x+perp.y*y};
+  };
+  const heading=(d:number)=>norm(angle+(radius?d/radius:0));
+  // In a two-player round the original has no further target after passing
+  // the locked opponent, so the curved ray continues along its tangent.
+  let tangentAt=Infinity;
+  if(radius&&ray.target){
+    const target=ray.target;
+    const projected=(d:number)=>{
+      const p=arc(d),h=heading(d);
+      return (target.x-p.x)*h.x+(target.y-p.y)*h.y;
+    };
+    const n=g.map.cell/16;
+    for(let d=n;d<length;d+=n)if(projected(d)<=0){
+      let a=d-n,b=d;for(let i=0;i<10;i++){const m=(a+b)/2;if(projected(m)>0)a=m;else b=m;}
+      tangentAt=b;break;
+    }
+  }
+  const point=(d:number)=>{
+    if(d<=tangentAt)return arc(d);
+    const p=arc(tangentAt),h=heading(tangentAt);
+    return {x:p.x+h.x*(d-tangentAt),y:p.y+h.y*(d-tangentAt)};
+  };
+  const out:Beam[]=[];
+  for(let d=0;d<length;d+=radius?g.map.cell/4:length){
+    const from=point(d),to=point(Math.min(length,d+(radius?g.map.cell/4:length)));
+    const segment={x:to.x-from.x,y:to.y-from.y};
+    const hit=firstWall(from,segment,.01,g.map.walls.slice(0,4));
+    if(hit){to.x=from.x+segment.x*hit.t;to.y=from.y+segment.y*hit.t;}
+    out.push({from,to,color:WEAPONS.deathRay.color,until:g.tick+frames(30),owner:ray.owner,kind:'deathRay',born:g.tick});
+    if(hit)break;
+  }
+  return out;
+}
+export function updateRays(g:Game,killed:Set<number>){
+  for(const l of g.arsenal.lasers){
+    const {segments,victim}=traceLaser(g,l,g.map.cell*(70/50)*25*DT);
+    for(const s of segments)s.until=g.tick+frames(8);
+    g.arsenal.beams.push(...segments);
+    if(victim!==undefined){
+      killed.add(victim);g.events.push({kind:'hit',x:l.tip.x,y:l.tip.y,player:victim,owner:l.owner,sound:'hit'});
+    }
+  }
+  g.arsenal.lasers=g.arsenal.lasers.filter(l=>l.left>1e-6);
+  for(const s of g.arsenal.beams){
+    if(s.kind!=='deathRay')continue;
+    const d={x:s.to.x-s.from.x,y:s.to.y-s.from.y};
+    for(const t of g.tanks)if(t.alive&&t.id!==s.owner&&!killed.has(t.id)&&tankHitTime(s.from,d,3.8,t)!==null){
+      killed.add(t.id);g.events.push({kind:'hit',x:t.x,y:t.y,player:t.id,owner:s.owner,sound:'hit'});
+    }
+  }
 }
 function launch(g:Game,p:Tank,kind:Projectile,heading?:number){g.balls.push(makeShot(g,p,kind,heading));}
 export function hasNormalShotSlot(g:Game,player:number){
   return g.balls.filter(b=>b.owner===player&&!b.kind).length<CFG.maxShots;
 }
-export function useEquipment(g:Game,p:Tank,cmd:Input,killed:Set<number>){
+export function useEquipment(g:Game,p:Tank,cmd:Input){
   const held=cmd.fire, pressed=held&&p.triggerReleased;
   if(!held)p.triggerReleased=true;
   const frag=g.balls.find(b=>b.kind==='frag'&&b.owner===p.id);
@@ -133,6 +217,7 @@ export function useEquipment(g:Game,p:Tank,cmd:Input,killed:Set<number>){
     if(pressed)p.triggerReleased=false;
     return;
   }
+  if(activeBeam(g,p.id))return;
   const w=p.equipment;
   if(!w){
     if(pressed&&hasNormalShotSlot(g,p.id)){
@@ -141,57 +226,101 @@ export function useEquipment(g:Game,p:Tank,cmd:Input,killed:Set<number>){
     return;
   }
   if(w.kind==='gatling'){
-    if(!held){w.spun=false;return;}
+    if(w.chargeAt!==null){
+      if(g.tick>=w.chargeAt)p.equipment=null;
+      return;
+    }
+    if(!held){
+      if(w.spun){w.chargeAt=g.tick+frames(35+Math.min(10,Math.max(0,12-(w.nextAt-g.tick)*25/HZ)));g.events.push({kind:'sound',sound:'gatlingDown',x:p.x,y:p.y});}
+      return;
+    }
+    if(!w.spun&&!pressed)return;
     p.triggerReleased=false;
-    if(!w.spun){w.spun=true;w.nextAt=g.tick+frames(8);}
-    if(g.tick>=w.nextAt){
-      launch(g,p,'gatling',p.angle+(random(g.arsenal)-.5)*.095);w.ammo--;w.nextAt=g.tick+frames(2);
-      if(w.ammo===0)p.equipment=null;
+    if(!w.spun){w.spun=true;w.nextAt=g.tick+frames(11);g.events.push({kind:'sound',sound:'gatlingUp',x:p.x,y:p.y});}
+    if(w.ammo&&g.tick>=w.nextAt){
+      launch(g,p,'gatling',p.angle+(2*random(g.arsenal)-1)*GATLING_SPREAD);
+      w.ammo--;w.nextAt=g.tick+frames(3);
+      if(!w.ammo){w.chargeAt=g.tick+frames(10);}
     }
     return;
   }
   if(w.kind==='deathRay'&&w.chargeAt!==null){
-    if(g.tick>=w.chargeAt){beam(g,p,true,killed);p.equipment=null;}
+    if(g.tick>=w.chargeAt){g.arsenal.beams.push(...deathRayBeams(g,w.ray??deathRayStart(g,p)));
+      g.events.push({kind:'fire',sound:'deathRay',x:p.x,y:p.y,player:p.id});p.equipment=null;}
     return;
   }
   if(!pressed)return;
   p.triggerReleased=false;
   switch(w.kind){
-    case 'laser':beam(g,p,false,killed);break;
-    case 'deathRay':w.chargeAt=g.tick+frames(15);return;
+    case 'laser':g.arsenal.lasers.push(laserStart(g,p));g.events.push({kind:'fire',sound:'laser',x:p.x,y:p.y,player:p.id});break;
+    case 'deathRay':w.ray=deathRayStart(g,p);w.chargeAt=g.tick+frames(15);g.events.push({kind:'sound',sound:'deathCharge',x:p.x,y:p.y});return;
     case 'frag':launch(g,p,'frag');break;
     case 'homing':launch(g,p,'homing');break;
     case 'remote':launch(g,p,'remote');break;
-    case 'mine':g.arsenal.mines.push({x:p.x,y:p.y,owner:p.id,armed:false,contact:false,blastAt:null,expires:g.tick+HZ*24});break;
+    case 'mine':{
+      const backward=norm(p.angle+Math.PI), speed=5.5*g.map.cell/50*25;
+      g.arsenal.mines.push({x:p.x,y:p.y,owner:p.id,armed:false,contact:false,blastAt:null,landAt:g.tick+frames(20),vx:speed*backward.x,vy:speed*backward.y});g.events.push({kind:'fire',sound:'cannon',x:p.x,y:p.y,player:p.id});break;
+    }
   }
   if(--w.ammo===0)p.equipment=null;
 }
-export function steer(g:Game,b:Ball,inputs:readonly Input[]){
-  let turn=0;
-  const heading=Math.atan2(b.vy,b.vx);
-  if(b.kind==='homing'&&g.tick-(b.spawned??0)>=frames(50)){
-    const t=g.tanks.find(t=>t.alive&&t.id!==b.owner);
-    const aim=t&&chasePoint(g.map,b,t);
-    if(aim){
-      const desired=Math.atan2(aim.y-b.y,aim.x-b.x),diff=delta(desired,heading);
-      turn=clamp(diff,7*DT);
-      const speed=Math.hypot(b.vx,b.vy),next=norm(heading+turn);
-      // At a wall, bank toward the clear waypoint instead of rebounding into the same wall.
-      if(firstWall(b,{x:next.x*speed*DT*4,y:next.y*speed*DT*4},CFG.ballRadius,g.map.walls))turn=diff;
+export const HOMING_SUBSTEPS=5*25;
+export function homingActive(g:Game,b:Ball){return g.tick-(b.spawned??0)>=frames(50);}
+export function homingAim(g:Game,b:Ball){
+  if(!homingActive(g,b))return null;
+  // Keep the chosen waypoint for the same part of the 25 Hz timeline.
+  const elapsed=g.tick-(b.spawned??0), frame=Math.floor(elapsed*25/HZ);
+  if(b.homeFrame!==frame){
+    const next=classicHomingGuide(g.map,b,g.tanks,b.owner);
+    b.homeFrame=frame;b.homePoint=next?.point;
+    if(next&&next.target!==b.homeTarget){
+      g.events.push({kind:'sound',sound:'homeLock',x:b.x,y:b.y});
     }
-  }else if(b.kind==='remote'&&g.tanks[b.owner]?.alive){
-    turn=clamp(inputs[b.owner]?.turn??0,1)*(15*Math.PI/180*25)*DT;
+    b.homeTarget=next?.target;
   }
-  if(turn){const n=norm(heading+turn),v=Math.hypot(b.vx,b.vy);b.vx=n.x*v;b.vy=n.y*v;}
+  return b.homePoint??null;
+}
+export function nudgeHoming(g:Game,b:Ball,aim:V,seconds:number){
+  const flashCell=Math.min(692/(g.map.width/g.map.cell+.125),400/(g.map.height/g.map.cell+.125));
+  const a=.12*25*25*(g.map.cell/flashCell)*seconds;
+  b.vx+=aim.x<b.x?-a:a;
+  b.vy+=aim.y<b.y?-a:a;
+  const max=4.5*g.map.cell/50*25,mag=Math.hypot(b.vx,b.vy);
+  if(mag>max){b.vx*=max/mag;b.vy*=max/mag;}
+}
+export function steer(g:Game,b:Ball,inputs:readonly Input[]){
+  if(b.kind==='remote'&&g.tanks[b.owner]?.alive){
+    const turn=clamp(inputs[b.owner]?.turn??0,1)*(15*Math.PI/180*25)*DT;
+    b.controlAngle=(b.controlAngle??Math.atan2(b.vy,b.vx))+turn;
+    const n=norm(b.controlAngle),v=CFG.shotSpeed;
+    const impulse=.35*25*DT*v;
+    b.vx+=n.x*impulse;b.vy+=n.y*impulse;
+    const mag=Math.hypot(b.vx,b.vy);if(mag>v){b.vx*=v/mag;b.vy*=v/mag;}
+  }
 }
 export function updateMines(g:Game){
   g.arsenal.mines=g.arsenal.mines.filter(m=>{
-    const touched=g.tanks.some(t=>t.alive&&tankHitTime(m,{x:0,y:0},5,t)!==null);
-    if(!m.armed){if(!touched)m.armed=true;}
+    if(g.tick<m.landAt){
+      const damp=Math.pow(.75,25*DT), radius=g.map.cell/50*6.25;
+      const d={x:m.vx*(1-damp)/(-25*Math.log(.75)),y:m.vy*(1-damp)/(-25*Math.log(.75))};
+      const wall=firstWall(m,d,radius,g.map.walls);
+      advance(m,d,wall?.t??1);
+      if(wall){
+        advance(m,wall.n,1e-4);
+        const n=2*(m.vx*wall.n.x+m.vy*wall.n.y);
+        m.vx-=n*wall.n.x;m.vy-=n*wall.n.y;
+      }
+      m.vx*=damp;m.vy*=damp;
+      return true;
+    }
+    if(g.tick===m.landAt)g.events.push({kind:'sound',sound:'mineLand',x:m.x,y:m.y});
+    m.vx=m.vy=0;
+    const touched=g.tanks.some(t=>t.alive&&tankHitTime(m,{x:0,y:0},g.map.cell/50*6.25,t)!==null);
+    if(!m.armed){if(!touched){m.armed=true;g.events.push({kind:'sound',sound:'mineArm',x:m.x,y:m.y});}}
     else if(touched)m.contact=true;
-    else if(m.contact&&m.blastAt===null)m.blastAt=g.tick+frames(6);
-    if(m.blastAt!==null&&g.tick>=m.blastAt){explode(g,m,m.owner,24);return false;}
-    return g.tick<m.expires;
+    else if(m.contact&&m.blastAt===null){m.blastAt=g.tick+frames(6);g.events.push({kind:'sound',sound:'mineFuse',x:m.x,y:m.y});}
+    if(m.blastAt!==null&&g.tick>=m.blastAt){explode(g,m,m.owner,40);return false;}
+    return true;
   });
 }
 export function weaponStatus(g:Game,p:Tank):string {
@@ -199,6 +328,7 @@ export function weaponStatus(g:Game,p:Tank):string {
   if(g.balls.some(b=>b.kind==='remote'&&b.owner===p.id))return '遥控中 · 用转向键';
   if(g.balls.some(b=>b.kind==='frag'&&b.owner===p.id))return '碎片弹 · 再按引爆';
   if(!e)return '普通炮';
+  if(e.kind==='gatling'&&e.chargeAt!==null)return '加特林 · 停转';
   if(e.kind==='deathRay'&&e.chargeAt!==null)return '死亡射线 · 蓄力';
   return WEAPONS[e.kind].label+(WEAPONS[e.kind].ammo>1?' ×'+e.ammo:'');
 }

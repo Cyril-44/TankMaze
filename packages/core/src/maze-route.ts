@@ -59,3 +59,65 @@ export function chasePoint(map:MapData,from:V,to:V,clearance=radius()):V|null{
   // Prefer the furthest reachable point on this route without clipping a wall corner.
   return path(map,from,to).find(p=>Math.hypot(p.x-from.x,p.y-from.y)>.05&&visible(from,p))??null;
 }
+
+// Classic's route table uses unit cardinal and sqrt(2) diagonal costs.
+// A diagonal is legal only when all four sides of that 2×2 crossing are open.
+type ClassicRoutes={edges:number[][];distances:Map<number,number[]>};
+const classic=new WeakMap<MapData,ClassicRoutes>();
+function classicGraph(map:MapData,g:Grid){
+  const saved=classic.get(map);if(saved)return saved;
+  const {cols,rows,edges,centers}=g;
+  const joined=(i:number,j:number)=>edges[i].includes(j);
+  const routable=centers.map((_,i)=>{
+    const x=i%cols,y=Math.floor(i/cols);
+    const diagonals=[[-1,1],[1,1],[-1,-1],[1,-1]].flatMap(([dx,dy])=>{
+      const q=x+dx,r=y+dy;
+      if(q<0||q>=cols||r<0||r>=rows)return [];
+      const horiz=y*cols+q,vert=r*cols+x,next=r*cols+q;
+      return joined(i,horiz)&&joined(i,vert)&&joined(horiz,next)&&joined(vert,next)?[next]:[];
+    });
+    return [...diagonals,...edges[i]];
+  });
+  const entry={edges:routable,distances:new Map<number,number[]>()};classic.set(map,entry);return entry;
+}
+export function classicHomingGuide(map:MapData,from:V,targets:readonly (V&{id:number;alive:boolean})[],owner:number){
+  const board=grid(map),{cols,rows,centers}=board;
+  const g=classicGraph(map,board);
+  const cell=(p:V)=>cellIndex(p,map.cell,cols,rows);
+  const start=cell(from);
+  let d=g.distances.get(start);
+  if(!d){
+    d=Array<number>(centers.length).fill(Infinity);d[start]=0;
+    const seen=new Uint8Array(centers.length);
+    for(let i=0;i<centers.length;i++){
+      let best=-1;
+      for(let j=0;j<d.length;j++)if(!seen[j]&&(best<0||d[j]<d[best]))best=j;
+      if(best<0||!Number.isFinite(d[best]))break;
+      seen[best]=1;
+      for(const other of g.edges[best]){
+        const cost=(best%cols===other%cols||Math.floor(best/cols)===Math.floor(other/cols))?1:Math.SQRT2;
+        d[other]=Math.min(d[other],d[best]+cost);
+      }
+    }
+    g.distances.set(start,d);
+  }
+  let best=Infinity,target:(typeof targets)[number]|undefined, destination=-1;
+  for(const t of targets)if(t.alive){
+    const at=cell(t),n=d[at];
+    if(!Number.isFinite(n))continue;
+    if(n<best-1e-8||Math.abs(n-best)<=1e-8&&t.id!==owner){
+      best=n;target=t;destination=at;
+    }
+  }
+  if(!target)return null;
+  if(destination===start)return {point:{x:target.x,y:target.y},target:target.id,distance:best};
+  let at=destination;
+  while(at!==start){
+    let prior=at;
+    for(const j of g.edges[at])if(d[j]<d[prior]-1e-8)prior=j;
+    if(prior===start)return {point:centers[at],target:target.id,distance:best};
+    if(prior===at)return null;
+    at=prior;
+  }
+  return null;
+}

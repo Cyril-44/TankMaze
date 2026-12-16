@@ -1,14 +1,15 @@
 import {driveShape,tankHitTime} from './tank-shape.ts';
 export {movedTank} from './tank-shape.ts';
-import {beginEquipmentTick,collectEquipment,explodeFrag,immobilized,newArsenal,steer,updateMines,useEquipment,type Arsenal,type Equipment,type Projectile} from './weapons.ts';
+import {beginEquipmentTick,collectEquipment,explodeFrag,HOMING_SUBSTEPS,homingAim,nudgeHoming,immobilized,newArsenal,steer,updateMines,updateRays,useEquipment,type Arsenal,type Equipment,type Projectile} from './weapons.ts';
 export type V = {x:number;y:number};
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Spawn = V & {angle:number};
 export type MapData = {width:number;height:number;cell:number;walls:Rect[];spawns:[Spawn,Spawn]};
 export type Input = {throttle:number;turn:number;fire:boolean};
 export type Tank = Spawn & {id:number;alive:boolean;triggerReleased:boolean;equipment:Equipment|null};
-export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean;kind?:Projectile;spawned?:number};
-export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round'|'pickup'|'blast';x?:number;y?:number;player?:number};
+export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean;kind?:Projectile;spawned?:number;homeFrame?:number;homeTarget?:number;homePoint?:V;controlAngle?:number};
+export type SoundCue='cannon'|'laser'|'frag'|'gatling'|'gatlingUp'|'gatlingDown'|'homing'|'homeLock'|'deathCharge'|'deathRay'|'mineArm'|'mineLand'|'mineFuse'|'pickup'|'crate'|'blast'|'hit'|'remote'|'bounceA'|'bounceB';
+export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round'|'pickup'|'blast'|'skid'|'sound';x?:number;y?:number;player?:number;owner?:number;sound?:SoundCue};
 export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;settleAt:number|null;arsenal:Arsenal;score:[number,number]};
 export const HZ = 60, DT = 1/HZ;
 // Classic Flash v4.03 uses a 25 fps root timeline and expresses linear speeds
@@ -20,17 +21,18 @@ export const CFG = {
   speed:4*unitScale*REFERENCE_FPS, reverse:2.5*unitScale*REFERENCE_FPS,
   turn:10*Math.PI/180*REFERENCE_FPS, shotSpeed:4.5*unitScale*REFERENCE_FPS,
   shotTicks:250*HZ/REFERENCE_FPS, muzzle:CELL*4.5/16,
-  maxShots:5, lastStandTicks:(125-50)*HZ/REFERENCE_FPS
+  maxShots:5, lastStandTicks:(125-50)*HZ/REFERENCE_FPS, roundPauseTicks:(50+5)*HZ/REFERENCE_FPS
 };
 export const idle:Input={throttle:0,turn:0,fire:false};
 const EPS=1e-8, PAD=1e-5;
 const clamp=(x:number,l:number,h:number)=>Math.min(h,Math.max(l,x));
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y;
-export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:number[][],spawns:[Spawn,Spawn],c=CELL):MapData {
-  const w=cols*c,h=rows*c,t=2*Math.max(1,Math.floor(c/16));
+export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:number[][],spawns:[Spawn,Spawn],c=CELL,classicScale?:number):MapData {
+  const w=cols*c,h=rows*c,t=classicScale?2*Math.max(1,Math.floor(classicScale/16))*c/classicScale:2*Math.max(1,Math.floor(c/16));
+  const inset=classicScale?t/2:0;
   return {width:w,height:h,cell:c,spawns,walls:[
-    {x:-t,y:-t,w:w+2*t,h:t},{x:-t,y:h,w:w+2*t,h:t},
-    {x:-t,y:0,w:t,h},{x:w,y:0,w:t,h},
+    {x:-t,y:-t+inset,w:w+2*t,h:t},{x:-t,y:h-inset,w:w+2*t,h:t},
+    {x:-t+inset,y:0,w:t,h},{x:w-inset,y:0,w:t,h},
     ...vertical.map(([x,y,n])=>({x:x*c-t/2,y:y*c-t/2,w:t,h:n*c+t})),
     ...horizontal.map(([x,y,n])=>({x:x*c-t/2,y:y*c-t/2,w:n*c+t,h:t}))
   ]};
@@ -83,28 +85,46 @@ export function firstWall(p:V,d:V,r:number,walls:Rect[]):Hit|null{
   return len>EPS?{t:first,n:{x:nx/len,y:ny/len}}:null;
 }
 export const advance=(p:V,d:V,t:number)=>{p.x+=d.x*t;p.y+=d.y*t;};
-export function fly(ball:Ball,map:MapData,targets:Tank[],events:GameEvent[]):number|'expire'|null{
-  if(--ball.life<0)return 'expire';
-  let remain=DT;
+export const projectileRadius=(ball:Ball)=>ball.kind==='shard'?1.1:CFG.ballRadius;
+export function fly(ball:Ball,map:MapData,targets:Tank[],events:GameEvent[],path?:(from:V,to:V,armed:boolean)=>void,seconds=DT,decay=true):number|'expire'|null{
+  if(decay&&--ball.life<0)return 'expire';
+  let remain=seconds;const r=projectileRadius(ball);
   for(let k=0;k<8&&remain>EPS;k++){
-    const d={x:ball.vx*remain,y:ball.vy*remain}, wall=firstWall(ball,d,CFG.ballRadius,map.walls);
+    const d={x:ball.vx*remain,y:ball.vy*remain}, wall=firstWall(ball,d,r,map.walls);
     let target:{id:number;t:number}|null=null;
     for(const tank of targets){
       if(!tank.alive||(ball.owner===tank.id&&!ball.armed))continue;
-      const t=tankHitTime(ball,d,CFG.ballRadius,tank);
+      const t=tankHitTime(ball,d,r,tank);
       if(t!==null&&(!target||t<target.t-EPS))target={id:tank.id,t};
     }
+    const from=path?{x:ball.x,y:ball.y}:null;
     if(target&&(!wall||target.t<wall.t-EPS)){
-      advance(ball,d,target.t);events.push({kind:'hit',x:ball.x,y:ball.y,player:target.id});return target.id;
+      advance(ball,d,target.t);if(from)path!(from,{x:ball.x,y:ball.y},ball.armed);events.push({kind:'hit',x:ball.x,y:ball.y,player:target.id,owner:ball.owner,sound:'hit'});return target.id;
     }
-    if(!wall){advance(ball,d,1);break;}
-    advance(ball,d,wall.t);
+    if(!wall){advance(ball,d,1);if(from)path!(from,{x:ball.x,y:ball.y},ball.armed);break;}
+    advance(ball,d,wall.t);if(from)path!(from,{x:ball.x,y:ball.y},ball.armed);
     if(ball.kind==='shard')return 'expire';
-    events.push({kind:'bounce',x:ball.x,y:ball.y});
+    events.push({kind:'bounce',x:ball.x,y:ball.y,sound:((Math.floor(ball.x)+Math.floor(ball.y))&1)?'bounceA':'bounceB'});
     advance(ball,wall.n,PAD);
     const s=2*(ball.vx*wall.n.x+ball.vy*wall.n.y);
     ball.vx-=s*wall.n.x;ball.vy-=s*wall.n.y;
     ball.armed=true;remain*=1-wall.t;
+  }
+  return null;
+}
+export function stepProjectile(g:Game,b:Ball,inputs:readonly Input[],targets:Tank[],events:GameEvent[],path?:(from:V,to:V,armed:boolean)=>void){
+  if(b.kind!=='homing'){
+    steer(g,b,inputs);return fly(b,g.map,targets,events,path);
+  }
+  const aim=homingAim(g,b);
+  // Sweep every small segment, then apply the original per-axis force.
+  let remaining=DT, first=true;
+  while(remaining>1e-9){
+    const dt=Math.min(remaining,1/HOMING_SUBSTEPS);
+    const hit=fly(b,g.map,targets,events,path,dt,first);
+    if(hit!==null)return hit;
+    if(aim)nudgeHoming(g,b,aim,dt);
+    remaining-=dt;first=false;
   }
   return null;
 }
@@ -124,29 +144,40 @@ export function tick(g:Game,inputs:readonly Input[]){
     const p=g.tanks[i], cmd=inputs[i]??idle;
     if(!p.alive||immobilized(g,p))continue;
     const other=g.tanks[1-i].alive?g.tanks[1-i]:undefined;
-    Object.assign(p,driveTank(p,cmd,g.map,other));
+    const pose=driveTank(p,cmd,g.map,other);
+    if(g.tick%3===0&&cmd.throttle){
+      const want=Math.abs(cmd.throttle)*(cmd.throttle>0?CFG.speed:CFG.reverse)*DT;
+      if(Math.hypot(pose.x-p.x,pose.y-p.y)<want*.92&&
+        firstWall(p,{x:Math.cos(p.angle)*Math.sign(cmd.throttle)*26,y:Math.sin(p.angle)*Math.sign(cmd.throttle)*26},3,g.map.walls)){
+        g.events.push({kind:'skid',x:p.x+Math.cos(p.angle)*Math.sign(cmd.throttle)*14,
+          y:p.y+Math.sin(p.angle)*Math.sign(cmd.throttle)*14});
+      }
+    }
+    Object.assign(p,pose);
   }
   collectEquipment(g);
   updateMines(g);
   const killed=new Set<number>();
-  for(const p of g.tanks)if(p.alive)useEquipment(g,p,inputs[p.id]??idle,killed);
+  for(const p of g.tanks)if(p.alive)useEquipment(g,p,inputs[p.id]??idle);
+  updateRays(g,killed);
   const detonated:Ball[]=[];
   g.balls=g.balls.filter(b=>{
-    steer(g,b,inputs);
-    const hit=fly(b,g.map,g.tanks,g.events);
+    const hit=stepProjectile(g,b,inputs,g.tanks,g.events);
     if(typeof hit==='number')killed.add(hit);
     if(hit!==null&&b.kind==='frag')detonated.push(b);
     return hit===null;
   });
   for(const b of detonated)explodeFrag(g,b);
+  if(killed.size)g.settleAt=g.tick+CFG.lastStandTicks;
   for(const i of killed)g.tanks[i].alive=false;
   const alive=g.tanks.filter(p=>p.alive);
-  if(alive.length===1&&g.settleAt===null)g.settleAt=g.tick+CFG.lastStandTicks;
-  // Resolve hits first, so dying on the deadline still counts as a draw.
-  if(alive.length===0||(g.settleAt!==null&&g.tick>=g.settleAt)){
+  if(alive.length<=1&&g.settleAt===null)g.settleAt=g.tick+CFG.lastStandTicks;
+  // Classic resets the countdown on every destruction. No points are awarded
+  // until the 3-second freeze point, including a double knockout.
+  if(g.settleAt!==null&&g.tick>=g.settleAt){
     g.result=alive.length?alive[0].id:'draw';
     if(typeof g.result==='number')g.score[g.result]++;
-    g.settleAt=null;g.balls=[];g.events.push({kind:'round'});
+    g.settleAt=null;g.events.push({kind:'round'});
   }
 }
 export class FixedClock{

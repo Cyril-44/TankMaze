@@ -1,7 +1,7 @@
-import {CFG,DT,HZ,advance,driveTank,firstWall,fly,idle,type Ball,type Game,type Input,type Spawn,type Tank,type V} from './index.ts';
+import {CFG,DT,HZ,advance,driveTank,firstWall,fly,idle,projectileRadius,stepProjectile,type Ball,type Game,type Input,type Spawn,type Tank,type V} from './index.ts';
 import {chasePoint,nextMazeCell,nearbyMazeRoutes} from './maze-route.ts';
 import {tankHitTime} from './tank-shape.ts';
-import {hasNormalShotSlot,immobilized,laserPreview,makeShot,steer} from './weapons.ts';
+import {GATLING_SPREAD,hasNormalShotSlot,immobilized,laserPlan,makeShot} from './weapons.ts';
 
 const REPLAN=6, HORIZON=24, TURN=CFG.turn*DT;
 const dist=(a:V,b:V)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -12,7 +12,7 @@ const err=(a:number,b:number)=>Math.abs(wrap(a-b));
 const unit=(a:number)=>({x:Math.cos(a),y:Math.sin(a)});
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
-type Trace={from:V;to:V;owner:number;armed:boolean;kind:Ball['kind']};
+type Trace={from:V;to:V;owner:number;armed:boolean;r:number};
 type Move={throttle:number;turn:number;fire:false};
 const moves:Move[]=[0,1,-1].flatMap(throttle=>[0,1,-1].map(turn=>({throttle,turn,fire:false})));
 function traceThreats(g:Game,me:Tank,anticipate?:Tank){
@@ -27,11 +27,9 @@ function traceThreats(g:Game,me:Tank,anticipate?:Tank){
   for(let i=0;i<(anticipate?36:HORIZON);i++){
     const row:Trace[]=[];
     for(const b of balls)if(b.life>=0){
-      const from={x:b.x,y:b.y},before=b.armed;
-      if(b.kind==='homing')steer({...g,tick:g.tick+i+1},b,[idle,idle]);
-      const hit=fly(b,g.map,[],[]);
+      const scratch={...g,tick:g.tick+i+1,events:[]};
+      const hit=stepProjectile(scratch,b,[idle,idle],[],scratch.events,(from,to,armed)=>row.push({from,to,armed,owner:b.owner,r:projectileRadius(b)}));
       if(hit==='expire')b.life=-1;
-      row.push({from,to:{x:b.x,y:b.y},owner:b.owner,armed:before||b.armed,kind:b.kind});
     }
     out.push(row);
   }
@@ -45,7 +43,7 @@ function moveRisk(g:Game,p:Spawn,row:Trace[],seat:number,i:number){
     const d=vec(shot.from,shot.to),a=vec(shot.from,p);
     const factor=clamp(dot(a,d)/(dot(d,d)||1),0,1);
     const gap=Math.hypot(a.x-d.x*factor,a.y-d.y*factor);
-    if(tankHitTime(shot.from,d,CFG.ballRadius,p)!==null)risk+=380/(1+i*.065);
+    if(tankHitTime(shot.from,d,shot.r,p)!==null)risk+=380/(1+i*.065);
     else if(gap<30)risk+=(30-gap)*.27;
   }
   for(const mine of g.arsenal.mines)if(mine.armed&&dist(p,mine)<37)risk+=mine.blastAt!==null?18:6;
@@ -99,24 +97,51 @@ function firingAngle(g:Game,me:Tank,enemy:Tank){
   for(const {a} of candidates.slice(0,5))if(Number.isFinite(shotPath(g,me,enemy,a,300,1)))return a;
   return null;
 }
-function fireNow(g:Game,me:Tank,enemy:Tank,pose:Spawn){
+// The aim planner answers "can this hit?", which cannot distinguish a miss
+// from a return to the shooter. Check the proposed shot independently of
+// whether the opponent will be where we expect when it gets there.
+export function safeToLaunch(g:Game,me:Tank,enemy:Tank,move:Input,kind?:Ball['kind'],spread=0){
+  const scratch={...g,events:[]};
+  for(const angle of spread?[-spread,0,spread]:[0]){
+    const ball=makeShot(scratch,me,kind,me.angle+angle);
+    // A clipped muzzle is too close to reliably clear the first bounce.
+    if(dist(ball,me)<CFG.muzzle-1e-4)return false;
+    let driven:Tank=me;
+    const stationary={...me};
+    for(let n=0;n<60;n++){
+      if(n>0)driven={...driven,...driveTank(driven,n<REPLAN?move:idle,g.map,enemy)};
+      const before={...ball};
+      if(fly(ball,g.map,[driven],[])===me.id)return false;
+      if(n<45){
+        let tooClose=false;
+        if(fly(before,g.map,[stationary],[],(from,to,armed)=>{
+          if(n<25&&armed&&tankHitTime(from,vec(from,to),projectileRadius(ball)+2.2,stationary)!==null)tooClose=true;
+        })===me.id||tooClose)return false;
+      }
+      if(ball.life<0)break;
+    }
+  }
+  return true;
+}
+function fireNow(g:Game,me:Tank,enemy:Tank,pose:Spawn,move:Move){
   const e=me.equipment, at={...me,...pose};
   const d=dist(at,enemy),heading=angle(at,enemy);
   if(e?.kind==='deathRay')return e.chargeAt!==null||d<245&&err(at.angle,heading)<.063;
   if(e?.kind==='laser'){
-    const ray=laserPreview(g,at);
-    return !!ray.length&&tankHitTime(ray.at(-1)!.to,{x:0,y:0},.001,enemy)!==null;
+    return laserPlan(g,at).victim===enemy.id;
   }
   const remote=g.balls.find(b=>b.owner===me.id&&b.kind==='remote');
   if(remote)return false;
   const frag=g.balls.find(b=>b.owner===me.id&&b.kind==='frag');
   if(frag)return dist(frag,enemy)<37&&dist(frag,at)>43;
-  if(e?.kind==='mine')return d<105;
-  if(e?.kind==='homing')return d>75&&d<320&&!firstWall(at,unitStep(at.angle,54),CFG.ballRadius,g.map.walls);
+  if(e?.kind==='mine')return d>48&&d<105;
+  if(e?.kind==='homing')return d>75&&d<320&&!firstWall(at,unitStep(at.angle,54),CFG.ballRadius,g.map.walls)&&safeToLaunch(g,at,enemy,move,'homing');
   const line=shotPath(g,at,enemy,at.angle,e?.kind==='frag'?165:255,2);
-  if(Number.isFinite(line))return true;
   // A little pressure when the target is close and moving off the center of the line.
-  return d<110&&err(at.angle,heading)<.17&&!firstWall(at,vec(at,enemy),CFG.ballRadius,g.map.walls);
+  const pressure=d<110&&err(at.angle,heading)<.17&&!firstWall(at,vec(at,enemy),CFG.ballRadius,g.map.walls);
+  const kind=e?.kind;
+  return (Number.isFinite(line)||pressure)&&safeToLaunch(g,at,enemy,move,
+    kind==='frag'||kind==='remote'||kind==='gatling'?kind:undefined,kind==='gatling'?GATLING_SPREAD:0);
 }
 function unitStep(a:number,d:number){const u=unit(a);return {x:u.x*d,y:u.y*d};}
 function cover(g:Game,p:V,enemy:V){
@@ -145,6 +170,36 @@ function defensiveGoal(g:Game,me:Tank,enemy:Tank){
   }
   return point;
 }
+
+// Treat the bot's own live ricochets like incoming fire. The regular
+// six-tick steering cycle can otherwise commit us to a corridor too long.
+function emergencyMove(g:Game,me:Tank,enemy:Tank,normal:Move):Move|null{
+  if(!g.balls.some(b=>dist(b,me)<72))return null;
+  const rows=traceThreats(g,me);
+  const staticEnemy=enemy.alive?enemy:undefined;
+  const next=(p:Spawn,m:Move)=>driveTank(p,m,g.map,staticEnemy);
+  const strike=(p:Spawn,i:number)=>rows[i].some(s=>(s.armed||s.owner!==me.id)
+    &&dist(p,s.to)<42&&tankHitTime(s.from,vec(s.from,s.to),s.r,p)!==null);
+  let p:Spawn=me,needs=false;
+  for(let i=0;i<16;i++){
+    p=next(p,normal);
+    if(strike(p,i)){needs=true;break;}
+  }
+  if(!needs)return null;
+  let best=-Infinity,chosen:Move|null=null,switchAt=0;
+  for(const initial of moves)for(const after of moves){
+    p=me;let i=0,risk=0;
+    for(;i<rows.length;i++){
+      p=next(p,i<6?initial:after);
+      if(strike(p,i))break;
+      risk+=moveRisk(g,p,rows[i],me.id,i);
+    }
+    const score=100*i-risk*.12+(initial===normal?.2:0)+(initial.throttle===normal.throttle?.1:0)
+      +(initial.turn===normal.turn?.06:0)+(initial===after?.04:0);
+    if(score>best){best=score;chosen=initial;switchAt=i;}
+  }
+  return switchAt>0?chosen:null;
+}
 export class PracticeBot {
   private command:Move=moves[0];
   private next=0;
@@ -165,7 +220,7 @@ export class PracticeBot {
     const remote=g.balls.find(b=>b.owner===me.id&&b.kind==='remote');
     if(remote&&enemy.alive){
       const goal=chasePoint(g.map,remote,enemy)??enemy;
-      const turn=wrap(angle(remote,goal)-Math.atan2(remote.vy,remote.vx));
+      const turn=wrap(angle(remote,goal)-(remote.controlAngle??Math.atan2(remote.vy,remote.vx)));
       return {throttle:0,turn:Math.abs(turn)<.052?0:Math.sign(turn),fire:false};
     }
     if(immobilized(g,me))return idle;
@@ -182,7 +237,13 @@ export class PracticeBot {
     const gatling=me.equipment?.kind==='gatling';
     const turn=this.aim!==null&&err(me.angle,this.aim)<TURN*.56?0:this.command.turn;
     const mayFire=this.waitingFire&&(gatling||me.triggerReleased&&g.tick>=this.nextFire);
-    const fire=mayFire&&fireNow(g,me,enemy,driveTank(me,{...this.command,turn},g.map,enemy));
+    const move={...this.command,turn};
+    const evade=emergencyMove(g,me,enemy,move);
+    if(evade){this.next=g.tick+1;return evade;}
+    const pose=mayFire?driveTank(me,move,g.map,enemy):me;
+    const fire=mayFire&&(gatling&&me.equipment?.spun
+      ?safeToLaunch(g,{...me,...pose},enemy,move,'gatling',GATLING_SPREAD)
+      :fireNow(g,me,enemy,pose,move));
     if(fire&&!gatling){this.waitingFire=false;this.nextFire=g.tick+14;}
     return {...this.command,turn,fire};
   }

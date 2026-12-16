@@ -7,7 +7,8 @@ export const TANK_TREADS=[
   {x:-2,y:-10,w:treadLength,h:6},{x:-2,y:10,w:treadLength,h:6},
 ] as const;
 // Barrel, turret accents, shadow, and equipment outline are cosmetic only.
-export const TANK_SOLID=[TANK_HULL,...TANK_TREADS] as const;
+// The tracks are visual details, not separate collision fixtures.
+export const TANK_SOLID=[{x:-2,y:0,w:treadLength,h:26}] as const;
 const EPS=1e-8, GAP=1e-5, BOUND=24;
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y;
 const clamp=(v:number,l:number,r:number)=>Math.max(l,Math.min(r,v));
@@ -133,7 +134,7 @@ const escapeOffsets:V[]=[X,{x:-1,y:0},Y,{x:0,y:-1},
 function turnWithClearance(p:Spawn,amount:number,wallShapes:Box[],obstacles:Box[],room:number):Spawn{
   const angle=safeAngle(p,amount,obstacles),target=p.angle+amount;
   if(Math.abs(target-angle)<EPS||!overlaps({...p,angle:target},wallShapes))return {...p,angle};
-  // A wall can pin the corner of a tread even when the center can still move.
+  // A wall can pin a corner of the chassis even when the center can still move.
   // Search only a small nearby clearance, and accept it only if it unlocks the requested turn.
   const movedFrom={...p,angle};let best=movedFrom,left=Math.abs(target-angle),shift=0;
   for(const n of escapeOffsets){
@@ -154,7 +155,13 @@ export function driveShape(p:Spawn,amount:number,travel:number,walls:Rect[],othe
   const obstacles=[...wallShapes,...(other?parts(other):[])];
   const step=(q:Spawn,distance:number,slide:boolean)=>translate(q,{x:Math.cos(q.angle)*distance,y:Math.sin(q.angle)*distance},obstacles,slide);
   const angle=safeAngle(p,amount,obstacles);
-  const advanced=step({...p,angle},travel,true);
+  // Flash advances after each of five rotations per 40 ms. The geometric
+  // series is integrated here over the 60 Hz tick without changing that arc.
+  const sinc=(x:number)=>Math.abs(x)<1e-8?1:Math.sin(x)/x;
+  const wholeTurn=angle-p.angle, refHalf=wholeTurn*.24;
+  const bearing=p.angle+wholeTurn*.5+refHalf;
+  const arc=travel*sinc(wholeTurn*.5)/sinc(refHalf);
+  const advanced=translate({...p,angle},{x:Math.cos(bearing)*arc,y:Math.sin(bearing)*arc},obstacles,true);
   if(!amount||Math.abs(angle-(p.angle+amount))<EPS&&(!travel||!advanced.contact))return advanced.pose;
   // Normal control stays full-speed. When combined movement is blocked, retry
   // in five smaller pieces, keeping every accepted position and turn.

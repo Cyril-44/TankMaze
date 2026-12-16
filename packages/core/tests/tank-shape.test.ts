@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {CFG,fly,makeMap,newGame,type Ball} from '../src/index.ts';
-import {tankHitTime,tankOverlaps,turnTank,movedTank,TANK_TREADS} from '../src/tank-shape.ts';
+import {tankHitTime,tankOverlaps,turnTank,movedTank,TANK_SOLID,TANK_TREADS} from '../src/tank-shape.ts';
 const pose={x:100,y:100,angle:0};
 const range={x:50,y:0,w:2,h:200};
 const nose=TANK_TREADS[0].x+TANK_TREADS[0].w/2;
@@ -43,4 +43,16 @@ test('two opposing barrels can cross before their treads stop the chassis',()=>{
  const p=movedTank(a,{x:20,y:0},[],b);
  assert.ok(Math.abs(p.x-(b.x-2*nose))<1e-3);
  assert.equal(tankOverlaps(p,[],b),false);
+});
+
+test('a square wall nose cannot enter between tracks, and the square gap is also a hit area',()=>{
+ const tip={x:114,y:98,w:7,h:4};
+ assert.equal(TANK_SOLID.length,1);
+ assert.equal(tankOverlaps(pose,[tip]),true,'gap ahead of central hull is filled');
+ assert.equal(tankHitTime({x:114,y:100},{x:0,y:0},0,pose),0);
+ assert.equal(tankHitTime({x:120,y:100},{x:0,y:0},0,pose),null,'cannon is still excluded');
+ const drive=movedTank({...pose,x:90},{x:15,y:0},[tip]);
+ assert.ok(Math.abs(drive.x-(tip.x-nose))<1e-3);
+ const back=movedTank(drive,{x:-8,y:0},[tip]);
+ assert.ok(back.x<drive.x-7.9);
 });

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {PracticeBot} from '../src/bot.ts';
-import {CFG,firstWall,idle,makeMap,newGame,tick,type Game,type Input} from '../src/index.ts';
+import {PracticeBot,safeToLaunch} from '../src/bot.ts';
+import {CFG,firstWall,fly,idle,makeMap,newGame,tick,driveTank,type Game,type Input} from '../src/index.ts';
+import {makeShot} from '../src/weapons.ts';
 import {generateMaze} from '../src/maze.ts';
 import {chasePoint} from '../src/maze-route.ts';
 
@@ -119,4 +120,32 @@ test('with five shots live the bot dodges a close burst rather than trying to ou
   for(let i=0;i<38;i++)tick(g,[{...idle,fire:i%24===0},bot.input(g)]);
   assert.equal(g.tanks[1].alive,true);
   assert.ok(g.tanks[1].x>270&&Math.abs(g.tanks[1].y-171)>25);
+});
+
+test('practice bot withholds a shot that would return immediately from a nearby wall',()=>{
+ const p={x:111,y:55,angle:Math.PI*2/15},q={x:183,y:75,angle:0};
+ const g=newGame(makeMap(6,4,[[2,1,1]],[],[q,p])),bot=new PracticeBot(),t=g.tanks[1];
+ const move={throttle:-1,turn:0,fire:false};
+ const at={...t,...driveTank(t,move,g.map,g.tanks[0])};
+ const b=makeShot({...g,events:[]},at);
+ let hit:null|number|'expire'=null;
+ for(let i=0;i<44&&hit===null;i++)hit=fly(b,g.map,[at],[]);
+ assert.equal(hit,1,'a real unguarded shot ricochets into its own hull');
+ assert.equal(safeToLaunch(g,at,g.tanks[0],move),false);
+ let death=false;
+ for(let i=0;i<60&&g.tanks[1].alive;i++){
+   tick(g,[idle,bot.input(g)]);
+   death||=g.events.some(e=>e.kind==='hit'&&e.owner===1&&e.player===1);
+ }
+ assert.equal(death,false);
+});
+test('practice bot also gets out of the way of its own already reflected shot',()=>{
+ const q={x:50,y:210,angle:0},p={x:180,y:120,angle:Math.PI/2};
+ const g=newGame(makeMap(6,4,[],[],[q,p])),bot=new PracticeBot();
+ const ball={x:125,y:120,vx:CFG.shotSpeed,vy:0,owner:1,armed:true,life:150};
+ g.balls=[ball];
+ const unguarded=structuredClone(g);
+ for(let i=0;i<35;i++){tick(g,[idle,bot.input(g)]);tick(unguarded,[idle,idle]);}
+ assert.equal(unguarded.tanks[1].alive,false);
+ assert.equal(g.tanks[1].alive,true);
 });

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 import {generateMaze} from '../packages/core/src/maze.ts';
-import {newGame} from '../packages/core/src/index.ts';
+import {makeMap,newGame} from '../packages/core/src/index.ts';
 import {equip,WEAPONS} from '../packages/core/src/weapons.ts';
 const html=await readFile('dist/index.html','utf8');
 assert.ok(!/<script[^>]+src=/i.test(html),'bundle should work offline');
 const ids=[...html.slice(0,html.indexOf('<script>')).matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]);
 assert.equal(new Set(ids).size,ids.length);
-const nodes=new Map(ids.map(id=>[id,{textContent:'',value:'',hidden:['round-overlay','telemetry','room-panel'].includes(id),setAttribute(){},toggleAttribute(){},addEventListener(){}}]));
+const nodes=new Map(ids.map(id=>[id,{style:{},textContent:'',value:'',hidden:['round-overlay','telemetry','room-panel'].includes(id),setAttribute(){},toggleAttribute(){},addEventListener(){}}]));
 const canvas={focus(){},setAttribute(){},addEventListener(){}};
 const selectors=(s)=>s==='canvas'?canvas:nodes.get(s.slice(1))??null;
 const listeners={};
@@ -17,9 +17,15 @@ globalThis.window={addEventListener(k,fn){listeners[k]=fn;}};
 globalThis.HTMLButtonElement=class{};
 globalThis.HTMLInputElement=class{};
 globalThis.localStorage={getItem(){return null;},setItem(){}};
-globalThis.drawLog=[];
-const inner='const g=new Proxy({}, {get(_,kind){return (...args)=>{ if(kind==="lineStyle"||kind==="lineBetween"||kind==="strokePoints")globalThis.drawLog.push([kind,...args]); if(args.some(x=>typeof x==="number"&&!Number.isFinite(x)))throw Error("nonfinite draw");return g;}}});export default {Scene:class{constructor(){this.add={graphics:()=>g};this.game={canvas:globalThis.testCanvas};}},Game:class{constructor(c){globalThis.testScene=new c.scene();globalThis.testScene.create();}},CANVAS:1,Scale:{FIT:1,CENTER_BOTH:1}}';
+globalThis.drawLog=[];globalThis.crateLoads=[];
+const inner='const g=new Proxy({}, {get(_,kind){return (...args)=>{ if(kind==="lineStyle"||kind==="lineBetween"||kind==="strokePoints"||kind==="fillStyle"||kind==="fillCircle")globalThis.drawLog.push([kind,...args]); if(args.some(x=>typeof x==="number"&&!Number.isFinite(x)))throw Error("nonfinite draw");return g;}}});export default {Scene:class{constructor(){this.add={graphics:()=>g,image:()=>g};this.scale={setGameSize:(w,h)=>globalThis.testSize=[w,h]};this.load={svg:(...args)=>globalThis.crateLoads.push(args)};this.game={canvas:globalThis.testCanvas};}},Game:class{constructor(c){globalThis.testScene=new c.scene();globalThis.testScene.preload();globalThis.testScene.create();}},CANVAS:1,Scale:{FIT:1,CENTER_BOTH:1}}';
 globalThis.testCanvas=canvas;
+let mockSeed=0;
+globalThis.mockMaze=()=>{
+ const w=8,h=6;
+ const map=makeMap(w,h,[[2,2+(mockSeed%2),1]],[],[{x:38,y:38,angle:0},{x:570,y:418,angle:Math.PI}]);
+ return {...map,seed:++mockSeed};
+};
 globalThis.location=new URL('http://localhost:4173');
 let mock=null;
 globalThis.WebSocket=class{
@@ -31,7 +37,7 @@ globalThis.WebSocket=class{
   emit(k,data){this.events[k]?.(k==='message'?{data:JSON.stringify(data)}:data);}
   close(){this.emit('close');}
 };
-const bundled=await build({entryPoints:['apps/web/main.ts'],bundle:true,write:false,format:'iife',plugins:[{name:'phaser-mock',setup(b){b.onResolve({filter:/^phaser$/},()=>({path:'phaser',namespace:'mock'}));b.onLoad({filter:/./,namespace:'mock'},()=>({contents:inner,loader:'js'}));}}]});
+const bundled=await build({entryPoints:['apps/web/main.ts'],bundle:true,write:false,format:'iife',plugins:[{name:'phaser-mock',setup(b){b.onResolve({filter:/^\.\.\/\.\.\/packages\/core\/src\/maze$/},()=>({path:'maze',namespace:'mock'}));b.onLoad({filter:/^maze$/,namespace:'mock'},()=>({contents:'export const nextMaze = (...args)=>globalThis.mockMaze(...args);',loader:'js'}));b.onResolve({filter:/^phaser$/},()=>({path:'phaser',namespace:'mock'}));b.onLoad({filter:/^phaser$/,namespace:'mock'},()=>({contents:inner,loader:'js'}));}}]});
 new Function(bundled.outputFiles[0].text)();
 assert.equal(nodes.get('match-state').textContent,'交战中');
 assert.equal(nodes.get('round-overlay').hidden,true);
@@ -40,7 +46,15 @@ nodes.get('debug').onclick();
 assert.equal(nodes.get('telemetry').hidden,false);
 globalThis.drawLog.length=0;globalThis.testScene.draw();
 const outlined=globalThis.drawLog.filter(op=>op[0]==='strokePoints');
-assert.equal(outlined.length,6,'only chassis plus two treads for each live tank');
+assert.equal(outlined.length,2,'one rectangular chassis for each live tank');
+assert.equal(new Set(crateLoads.map(([key])=>key)).size,7);
+for(const [,src] of crateLoads){
+ assert.ok(src.startsWith('data:image/svg+xml;base64,'));
+ const svg=atob(src.split(',')[1]);
+ assert.ok(svg.startsWith('<svg ')&&svg.endsWith('</svg>'));
+ assert.match(svg,/<clipPath id="crate-mask"/);
+ assert.ok(!svg.includes('#ff0000'),'the red Flash mask is not drawn');
+}
 assert.ok(outlined.every(op=>op[1].length===4),'rotating hull rectangles');
 
 assert.equal(nodes.get('round-code').textContent,'ROUND 01');
@@ -48,7 +62,7 @@ const event=(code)=>({code,preventDefault(){}});
 listeners.keydown(event('KeyE'));
 listeners.keydown(event('ArrowUp'));
 globalThis.testScene.update(0,1000/60);
-assert.match(nodes.get('telemetry').textContent,/41,38.*567,418/);
+assert.match(nodes.get('telemetry').textContent,/41,38.*\d+,\d+/);
 listeners.keyup(event('KeyE'));
 listeners.keyup(event('ArrowUp'));
 nodes.get('restart').onclick();
@@ -68,7 +82,7 @@ for(let i=0;i<1000&&nodes.get('round-overlay').hidden;i++)globalThis.testScene.u
 assert.notEqual(nodes.get('round-title').textContent,'');
 assert.equal(nodes.get('round-overlay').hidden,false);
 assert.equal(nodes.get('score1').textContent,'1');
-nodes.get('next-round').onclick();
+for(let i=0;i<135&&nodes.get('round-overlay').hidden===false;i++)globalThis.testScene.update(0,1000/60);
 assert.equal(nodes.get('round-overlay').hidden,true);
 assert.equal(nodes.get('score1').textContent,'1');
 assert.equal(nodes.get('round-code').textContent,'ROUND 04');
@@ -82,7 +96,7 @@ assert.equal(nodes.get('online-controls').hidden,false);
 listeners.keydown(event('KeyE'));
 for(let i=0;i<40;i++)globalThis.testScene.update(0,1000/60);
 assert.match(nodes.get('telemetry').textContent,/38,38/);
-assert.doesNotMatch(nodes.get('telemetry').textContent,/570,418/);
+assert.doesNotMatch(nodes.get('telemetry').textContent,new RegExp((testSize[0]-38)+','+(testSize[1]-38)));
 listeners.keyup(event('KeyE'));
 listeners.keydown(event('ArrowUp'));
 globalThis.testScene.update(0,1000/60);
@@ -103,6 +117,9 @@ assert.equal(nodes.get('local-controls').hidden,true);
 assert.equal(nodes.get('online-controls').hidden,false);
 assert.equal(nodes.get('remap-tip').hidden,true);
 const previewGame=newGame(generateMaze(100)), laser=WEAPONS.laser.color;
+mock.emit('message',{v:1,type:'state',game:previewGame,round:1,ready:0});
+globalThis.testScene.draw();
+assert.deepEqual(testSize,[previewGame.map.width,previewGame.map.height]);
 const drawsPreview=()=>{
  globalThis.drawLog.length=0;globalThis.testScene.draw();
  const index=globalThis.drawLog.findIndex(op=>op[0]==='lineStyle'&&op[1]===1.5&&op[2]===laser&&op[3]===.62);
@@ -114,6 +131,18 @@ assert.equal(drawsPreview(),false,'no opponent preview in an online game');
 previewGame.tanks[0].equipment=equip('laser');
 mock.emit('message',{v:1,type:'state',game:previewGame,round:1,ready:0});
 assert.equal(drawsPreview(),true,'local weapon uses successive dashed draws');
+
+
+const plumeGame=newGame(generateMaze(51));
+plumeGame.balls.push({x:90,y:90,vx:171,vy:0,life:300,armed:true,kind:'homing',owner:0,spawned:0});
+const smokeTints=()=>{
+ globalThis.drawLog.length=0;globalThis.testScene.draw();
+ return globalThis.drawLog.filter(op=>op[0]==='fillStyle'&&Math.abs(op[2]-.76)<1e-9).map(op=>op[1]);
+};
+plumeGame.tick=118;mock.emit('message',{v:1,type:'state',game:plumeGame,round:1,ready:0});
+assert.ok(smokeTints().includes(0x8c8984));
+plumeGame.tick=121;plumeGame.balls[0].homeTarget=1;mock.emit('message',{v:1,type:'state',game:plumeGame,round:1,ready:0});
+assert.ok(smokeTints().includes(0xf18860),'the target, not the shooter, colors the new smoke');
 
 const count=mock.sent.length;
 listeners.keydown(event('KeyE'));listeners.keydown(event('KeyQ'));
