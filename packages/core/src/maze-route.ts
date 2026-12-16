@@ -18,10 +18,9 @@ function grid(map:MapData){
   });
   const g={cols,rows,centers,edges};graphs.set(map,g);return g;
 }
-export function chasePoint(map:MapData,from:V,to:V):V|null{
-  if(clear(map,from,to))return to;
+function path(map:MapData,from:V,to:V):V[]{
   const {cols,rows,centers,edges}=grid(map),c=map.cell;
-  if(!centers.length)return null;
+  if(!centers.length)return [];
   const cell=(p:V)=>Math.min(rows-1,Math.max(0,Math.floor(p.y/c)))*cols
     +Math.min(cols-1,Math.max(0,Math.floor(p.x/c)));
   const start=cell(from),goal=cell(to),parent=Array<number>(centers.length).fill(-1);
@@ -29,12 +28,19 @@ export function chasePoint(map:MapData,from:V,to:V):V|null{
   for(let i=0;i<q.length&&parent[goal]<0;i++)for(const next of edges[q[i]]){
     if(parent[next]<0){parent[next]=q[i];q.push(next);}
   }
-  if(parent[goal]<0)return null;
-  // Prefer the furthest reachable point on this route without clipping a wall corner.
+  if(parent[goal]<0)return [];
+  const out:V[]=[];
   for(let at=goal;;at=parent[at]){
-    const p=centers[at];
-    if(Math.hypot(p.x-from.x,p.y-from.y)>.05&&clear(map,from,p))return p;
-    if(at===start)break;
+    out.push(centers[at]);if(at===start)return out;
   }
-  return null;
+}
+export function nextMazeCell(map:MapData,from:V,to:V):V|null{
+  const route=path(map,from,to);
+  return route.at(-2)??null;
+}
+export function chasePoint(map:MapData,from:V,to:V,clearance=radius()):V|null{
+  const visible=(a:V,b:V)=>!firstWall(a,{x:b.x-a.x,y:b.y-a.y},clearance,map.walls);
+  if(visible(from,to))return to;
+  // Prefer the furthest reachable point on this route without clipping a wall corner.
+  return path(map,from,to).find(p=>Math.hypot(p.x-from.x,p.y-from.y)>.05&&visible(from,p))??null;
 }

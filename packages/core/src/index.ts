@@ -108,6 +108,11 @@ export function fly(ball:Ball,map:MapData,targets:Tank[],events:GameEvent[]):num
   }
   return null;
 }
+export function driveTank(p:Spawn,cmd:Input,map:MapData,other?:Spawn):Spawn{
+  const angle=turnTank(p,clamp(cmd.turn,-1,1)*CFG.turn*DT,map.walls,other)%(Math.PI*2);
+  const thrust=clamp(cmd.throttle,-1,1), len=thrust*(thrust>=0?CFG.speed:CFG.reverse)*DT;
+  return movedTank({...p,angle},{x:Math.cos(angle)*len,y:Math.sin(angle)*len},map.walls,other);
+}
 export function tick(g:Game,inputs:readonly Input[]){
   g.events=[];
   if(g.result!==null)return;
@@ -118,10 +123,7 @@ export function tick(g:Game,inputs:readonly Input[]){
     const p=g.tanks[i], cmd=inputs[i]??idle;
     if(!p.alive||immobilized(g,p))continue;
     const other=g.tanks[1-i].alive?g.tanks[1-i]:undefined;
-    p.angle=turnTank(p,clamp(cmd.turn,-1,1)*CFG.turn*DT,g.map.walls,other)%(Math.PI*2);
-    const thrust=clamp(cmd.throttle,-1,1), len=thrust*(thrust>=0?CFG.speed:CFG.reverse)*DT;
-    const moved=movedTank(p,{x:Math.cos(p.angle)*len,y:Math.sin(p.angle)*len},g.map.walls,other);
-    p.x=moved.x;p.y=moved.y;
+    Object.assign(p,driveTank(p,cmd,g.map,other));
   }
   collectEquipment(g);
   updateMines(g);

@@ -1,0 +1,196 @@
+import {CFG,DT,HZ,advance,driveTank,firstWall,fly,idle,type Ball,type Game,type Input,type Spawn,type Tank,type V} from './index.ts';
+import {chasePoint,nextMazeCell} from './maze-route.ts';
+import {tankHitTime} from './tank-shape.ts';
+import {immobilized,laserPreview,steer} from './weapons.ts';
+
+const REPLAN=6, HORIZON=24, TURN=CFG.turn*DT;
+const dist=(a:V,b:V)=>Math.hypot(a.x-b.x,a.y-b.y);
+const vec=(a:V,b:V)=>({x:b.x-a.x,y:b.y-a.y});
+const angle=(a:V,b:V)=>Math.atan2(b.y-a.y,b.x-a.x);
+const wrap=(x:number)=>Math.atan2(Math.sin(x),Math.cos(x));
+const err=(a:number,b:number)=>Math.abs(wrap(a-b));
+const unit=(a:number)=>({x:Math.cos(a),y:Math.sin(a)});
+const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y;
+const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
+type Trace={from:V;to:V;owner:number;armed:boolean;kind:Ball['kind']};
+type Move={throttle:number;turn:number;fire:false};
+const moves:Move[]=[0,1,-1].flatMap(throttle=>[0,1,-1].map(turn=>({throttle,turn,fire:false})));
+function traceThreats(g:Game,me:Tank){
+  const balls=g.balls.filter(b=>dist(b,me)<180).map(b=>({...b}));
+  const out:Trace[][]=[];
+  for(let i=0;i<HORIZON;i++){
+    const row:Trace[]=[];
+    for(const b of balls)if(b.life>=0){
+      const from={x:b.x,y:b.y},before=b.armed;
+      if(b.kind==='homing')steer({...g,tick:g.tick+i+1},b,[idle,idle]);
+      const hit=fly(b,g.map,[],[]);
+      if(hit==='expire')b.life=-1;
+      row.push({from,to:{x:b.x,y:b.y},owner:b.owner,armed:before||b.armed,kind:b.kind});
+    }
+    out.push(row);
+  }
+  return out;
+}
+function moveRisk(g:Game,p:Spawn,row:Trace[],seat:number,i:number){
+  let risk=0;
+  for(const shot of row){
+    if(shot.owner===seat&&!shot.armed)continue;
+    if(dist(p,shot.to)>39)continue;
+    const d=vec(shot.from,shot.to),a=vec(shot.from,p);
+    const factor=clamp(dot(a,d)/(dot(d,d)||1),0,1);
+    const gap=Math.hypot(a.x-d.x*factor,a.y-d.y*factor);
+    if(tankHitTime(shot.from,d,CFG.ballRadius,p)!==null)risk+=380/(1+i*.065);
+    else if(gap<30)risk+=(30-gap)*.27;
+  }
+  for(const mine of g.arsenal.mines)if(mine.armed&&dist(p,mine)<37)risk+=mine.blastAt!==null?18:6;
+  return risk;
+}
+// Predict paths only in the game's flat maze, using the same collision and reflection geometry.
+function shotPath(g:Game,me:Spawn,enemy:Tank,heading:number,budget:number,bounces:number){
+  const dir0=unit(heading),delta={x:dir0.x*CFG.muzzle,y:dir0.y*CFG.muzzle};
+  const muzz=firstWall(me,delta,CFG.ballRadius,g.map.walls);
+  const start={x:me.x,y:me.y};advance(start,delta,muzz?Math.max(0,muzz.t-2e-5/CFG.muzzle):1);
+  let dir=dir0,length=0;
+  for(let i=0;i<=bounces&&budget>.1;i++){
+    const d={x:dir.x*budget,y:dir.y*budget};
+    const wall=firstWall(start,d,CFG.ballRadius,g.map.walls);
+    const hit=tankHitTime(start,d,CFG.ballRadius,enemy);
+    const self=i?tankHitTime(start,d,CFG.ballRadius,me):null;
+    if(hit!==null&&hit<(wall?.t??1)-1e-8&&(self===null||hit<self))return length+hit*budget;
+    if(self!==null&&self<(wall?.t??1))return Infinity;
+    if(!wall)return Infinity;
+    const traveled=wall.t*budget;advance(start,d,wall.t);advance(start,wall.n,1e-5);
+    length+=traveled;budget-=traveled;
+    const impact=2*dot(dir,wall.n);
+    dir={x:dir.x-impact*wall.n.x,y:dir.y-impact*wall.n.y};
+  }
+  return Infinity;
+}
+function firingAngle(g:Game,me:Tank,enemy:Tank){
+  if(me.equipment?.kind==='deathRay')return dist(me,enemy)<245?angle(me,enemy):null;
+  const direct=angle(me,enemy),ld=dist(me,enemy);
+  if(ld<300&&Number.isFinite(shotPath(g,me,enemy,direct,310,0)))return direct;
+  const candidates:{a:number;len:number}[]=[];
+  const r=CFG.ballRadius;
+  for(const w of g.map.walls){
+    const mirror=(vertical:boolean,s:number,l:number,h:number)=>{
+      const a=vertical?me.x:me.y,b=vertical?enemy.x:enemy.y;
+      if((a-s)*(b-s)<=0)return;
+      const m=2*s-b,t=(s-a)/(m-a);
+      if(t<0||t>1)return;
+      const cross=(vertical?me.y:me.x)*(1-t)+(vertical?enemy.y:enemy.x)*t;
+      if(cross<l+1||cross>h-1)return;
+      const target=vertical?{x:m,y:enemy.y}:{x:enemy.x,y:m};
+      const len=dist(me,target);
+      if(len<295)candidates.push({a:angle(me,target),len});
+    };
+    if(me.x<=w.x-r)mirror(true,w.x-r,w.y,w.y+w.h);
+    if(me.x>=w.x+w.w+r)mirror(true,w.x+w.w+r,w.y,w.y+w.h);
+    if(me.y<=w.y-r)mirror(false,w.y-r,w.x,w.x+w.w);
+    if(me.y>=w.y+w.h+r)mirror(false,w.y+w.h+r,w.x,w.x+w.w);
+  }
+  candidates.sort((a,b)=>a.len-b.len);
+  for(const {a} of candidates.slice(0,5))if(Number.isFinite(shotPath(g,me,enemy,a,300,1)))return a;
+  return null;
+}
+function fireNow(g:Game,me:Tank,enemy:Tank,pose:Spawn){
+  const e=me.equipment, at={...me,...pose};
+  const d=dist(at,enemy),heading=angle(at,enemy);
+  if(e?.kind==='deathRay')return e.chargeAt!==null||d<245&&err(at.angle,heading)<.063;
+  if(e?.kind==='laser'){
+    const ray=laserPreview(g,at);
+    return !!ray.length&&tankHitTime(ray.at(-1)!.to,{x:0,y:0},.001,enemy)!==null;
+  }
+  const remote=g.balls.find(b=>b.owner===me.id&&b.kind==='remote');
+  if(remote)return false;
+  const frag=g.balls.find(b=>b.owner===me.id&&b.kind==='frag');
+  if(frag)return dist(frag,enemy)<37&&dist(frag,at)>43;
+  if(e?.kind==='mine')return d<105;
+  if(e?.kind==='homing')return d>75&&d<320&&!firstWall(at,unitStep(at.angle,54),CFG.ballRadius,g.map.walls);
+  const line=shotPath(g,at,enemy,at.angle,e?.kind==='frag'?165:255,2);
+  if(Number.isFinite(line))return true;
+  // A little pressure when the target is close and moving off the center of the line.
+  return d<110&&err(at.angle,heading)<.17&&!firstWall(at,vec(at,enemy),CFG.ballRadius,g.map.walls);
+}
+function unitStep(a:number,d:number){const u=unit(a);return {x:u.x*d,y:u.y*d};}
+export class PracticeBot {
+  private command:Move=moves[0];
+  private next=0;
+  private old:V|null=null;
+  private stuck=0;
+  private waypoint:V|null=null;
+  private escapeUntil=0;
+  private waitingFire=false;
+  private nextFire=0;
+  private aim:number|null=null;
+  private readonly seat:0|1;
+  constructor(seat:0|1=1){this.seat=seat;}
+  input(g:Game):Input{
+    const me=g.tanks[this.seat],enemy=g.tanks[1-this.seat];
+    if(!me.alive||g.result!==null)return idle;
+    const remote=g.balls.find(b=>b.owner===me.id&&b.kind==='remote');
+    if(remote&&enemy.alive){
+      const goal=chasePoint(g.map,remote,enemy)??enemy;
+      const turn=wrap(angle(remote,goal)-Math.atan2(remote.vy,remote.vx));
+      return {throttle:0,turn:Math.abs(turn)<.052?0:Math.sign(turn),fire:false};
+    }
+    if(immobilized(g,me))return idle;
+    if(g.tick>=this.next){
+      this.next=g.tick+REPLAN;
+      this.command=this.plan(g,me,enemy);
+      this.waitingFire=enemy.alive;
+    }
+    const gatling=me.equipment?.kind==='gatling';
+    const turn=this.aim!==null&&err(me.angle,this.aim)<TURN*.56?0:this.command.turn;
+    const mayFire=this.waitingFire&&(gatling||me.triggerReleased&&g.tick>=this.nextFire);
+    const fire=mayFire&&fireNow(g,me,enemy,driveTank(me,{...this.command,turn},g.map,enemy));
+    if(fire&&!gatling){this.waitingFire=false;this.nextFire=g.tick+14;}
+    return {...this.command,turn,fire};
+  }
+  private plan(g:Game,me:Tank,enemy:Tank):Move{
+    const d=dist(me,enemy), crate=me.equipment?undefined:[...g.arsenal.crates].sort((a,b)=>dist(a,me)-dist(b,me))[0];
+    const aimed=enemy.alive?firingAngle(g,me,enemy):null;
+    const prize=crate&&dist(crate,me)<Math.min(190,d*.8);
+    const destination=prize?crate:enemy.alive?enemy:me;
+    if(this.old&&dist(this.old,me)<1.3&&(aimed===null||err(me.angle,aimed)>.105))this.stuck++;
+    else this.stuck=Math.max(0,this.stuck-1);
+    this.old={x:me.x,y:me.y};
+    const cell=g.map.cell, x=(Math.floor(me.x/cell)+.5)*cell,y=(Math.floor(me.y/cell)+.5)*cell;
+    const center={x,y};
+    if(this.stuck>=6&&g.tick>=this.escapeUntil&&enemy.alive){
+      this.escapeUntil=g.tick+42;this.stuck=0;this.waypoint=null;
+    }
+    const escape=g.tick<this.escapeUntil&&dist(me,center)>9;
+    if(this.waypoint&&dist(me,this.waypoint)<14)this.waypoint=null;
+    const visible=!firstWall(me,vec(me,destination),21,g.map.walls);
+    if(!this.waypoint&&!visible&&!escape){
+      const next=nextMazeCell(g.map,me,destination);
+      if(next)this.waypoint=firstWall(me,vec(me,next),22,g.map.walls)?center:next;
+    }
+    const goal=escape?center:this.waypoint??destination;
+    const keepAim=aimed!==null&&g.tick>=this.escapeUntil&&!prize&&d<205;
+    const desired=keepAim?aimed:angle(me,goal);
+    this.aim=keepAim?aimed:null;
+    const threats=traceThreats(g,me);
+    let best=-Infinity,selection=moves[0];
+    for(const m of moves){
+      let p:Spawn=me,risk=0;
+      const orientation=keepAim?desired:m.throttle<0?desired+Math.PI:m.throttle>0?desired:
+        err(me.angle,desired)<err(me.angle,desired+Math.PI)?desired:desired+Math.PI;
+      for(let i=0;i<HORIZON;i++){
+        const turn=i<REPLAN?m.turn:(err(p.angle,orientation)>TURN*.53?Math.sign(wrap(orientation-p.angle)):0);
+        const throttle=i<REPLAN?m.throttle:dist(p,goal)<8||!keepAim&&err(p.angle,orientation)>.55?0:m.throttle;
+        p=driveTank(p,{fire:false,turn,throttle},g.map,enemy.alive?enemy:undefined);
+        risk+=moveRisk(g,p,threats[i],me.id,i);
+      }
+      const progress=dist(me,goal)-dist(p,goal);
+      const facing=err(p.angle,desired);
+      const spacing=keepAim&&d<100?(d-dist(p,enemy))*1.0:0;
+      const aimScore=keepAim?-facing*23:-err(p.angle,orientation)*10;
+      const direction=keepAim&&d<115?.12:1;
+      const score=progress*direction+aimScore-spacing-risk+(m.turn===0?.02:0)-(m.throttle===-1?.4:0);
+      if(score>best){best=score;selection=m;}
+    }
+    return selection;
+  }
+}
