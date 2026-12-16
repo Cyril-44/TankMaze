@@ -1,4 +1,4 @@
-import {CFG,wallHit,type Rect,type Spawn,type V} from './index.ts';
+import {wallHit,type Rect,type Spawn,type V} from './index.ts';
 
 type Part={x:number;y:number;w:number;h:number};
 const treadLength=81*.0055*76;
@@ -30,19 +30,19 @@ export function tankCorners(p:Spawn,b:Part):V[]{
 }
 const X={x:1,y:0},Y={x:0,y:1};
 const wallBox=(w:Rect):Box=>({p:{x:w.x+w.w/2,y:w.y+w.h/2},u:X,v:Y,hw:w.w/2,hh:w.h/2});
-function nearWalls(p:V,walls:Rect[],d:V={x:0,y:0}){
-  const l=p.x+Math.min(0,d.x)-BOUND,r=p.x+Math.max(0,d.x)+BOUND;
-  const t=p.y+Math.min(0,d.y)-BOUND,b=p.y+Math.max(0,d.y)+BOUND;
+function nearWalls(p:V,walls:Rect[],d:V={x:0,y:0},extra=0){
+  const extent=BOUND+extra;
+  const l=p.x+Math.min(0,d.x)-extent,r=p.x+Math.max(0,d.x)+extent;
+  const t=p.y+Math.min(0,d.y)-extent,b=p.y+Math.max(0,d.y)+extent;
   return walls.filter(w=>w.x<r&&w.x+w.w>l&&w.y<b&&w.y+w.h>t);
 }
 const extent=(b:Box,n:V)=>b.hw*Math.abs(dot(b.u,n))+b.hh*Math.abs(dot(b.v,n));
-function proximity(a:Box,b:Box,margin=0){
+function proximity(a:Box,b:Box){
   const rel={x:a.p.x-b.p.x,y:a.p.y-b.p.y};
   let depth=Infinity,best=X;
   for(const n of [a.u,a.v,b.u,b.v]){
     const offset=dot(rel,n);
-    // Margin expands wall box in its own axes.
-    const x=extent(a,n)+extent(b,n)+margin*(Math.abs(dot(b.u,n))+Math.abs(dot(b.v,n)))-Math.abs(offset);
+    const x=extent(a,n)+extent(b,n)-Math.abs(offset);
     if(x<=EPS)return null;
     if(x<depth){depth=x;best={x:Math.sign(offset)*n.x,y:Math.sign(offset)*n.y};}
   }
@@ -67,17 +67,15 @@ function overlaps(p:Spawn,obstacles:Box[]){
 export function tankOverlaps(p:Spawn,walls:Rect[],other?:Spawn){
   return overlaps(p,[...nearWalls(p,walls).map(wallBox),...(other?parts(other):[])]);
 }
-export function turnTank(p:Spawn,amount:number,walls:Rect[],other?:Spawn){
-  if(!amount)return p.angle;
-  const obstacles=[...nearWalls(p,walls).map(wallBox),...(other?parts(other):[])];
-  if(!obstacles.length)return p.angle+amount;
+function safeAngle(p:Spawn,amount:number,obstacles:Box[]){
+  if(!amount||!obstacles.length)return p.angle+amount;
   const steps=Math.ceil(Math.abs(amount)/(Math.PI/360));
   let angle=p.angle;
   for(let i=1;i<=steps;i++){
     const next=p.angle+amount*i/steps;
     if(overlaps({...p,angle:next},obstacles)){
       let safe=angle,blocked=next;
-      for(let j=0;j<12;j++){
+      for(let j=0;j<10;j++){
         const mid=(safe+blocked)/2;
         if(overlaps({...p,angle:mid},obstacles))blocked=mid;else safe=mid;
       }
@@ -87,30 +85,86 @@ export function turnTank(p:Spawn,amount:number,walls:Rect[],other?:Spawn){
   }
   return angle;
 }
-export function movedTank(p:Spawn,d:V,walls:Rect[],other?:Spawn):Spawn{
-  const pos={...p};
-  if(Math.hypot(d.x,d.y)<EPS)return pos;
-  const barriers=nearWalls(p,walls,d).map(wallBox), peer=other?parts(other):[];
-  let drag=parts(p).some(a=>barriers.some(b=>{
-    const n=proximity(a,b,CFG.wallNear);
-    return n!==null&&dot(d,n)<=EPS;
-  }));
-  if(drag)d={x:d.x*CFG.wallSlide,y:d.y*CFG.wallSlide};
-  for(let i=0;i<6&&Math.hypot(d.x,d.y)>EPS;i++){
-    let best:Contact|null=null,touchesWall=false;
-    for(const a of parts(pos))for(const [group,isWall] of [[barriers,true],[peer,false]] as const)
-      for(const b of group){
-        const hit=sweep(a,b,d);
-        if(hit&&(!best||hit.t<best.t-EPS)){best=hit;touchesWall=isWall;}
-      }
-    if(!best){pos.x+=d.x;pos.y+=d.y;break;}
-    pos.x+=d.x*best.t+best.n.x*GAP;
-    pos.y+=d.y*best.t+best.n.y*GAP;
-    const into=Math.min(0,dot(d,best.n)),remaining=(1-best.t)*(touchesWall&&!drag?CFG.wallSlide:1);
-    drag||=touchesWall;
-    d={x:(d.x-into*best.n.x)*remaining,y:(d.y-into*best.n.y)*remaining};
+export function turnTank(p:Spawn,amount:number,walls:Rect[],other?:Spawn){
+  return safeAngle(p,amount,[...nearWalls(p,walls).map(wallBox),...(other?parts(other):[])]);
+}
+function slideVector(d:V,normals:V[]):V{
+  const clear=(v:V)=>normals.every(n=>dot(v,n)>=-EPS);
+  if(clear(d))return d;
+  let best={x:0,y:0},error=dot(d,d);
+  for(const n of normals){
+    const k=dot(d,n),v={x:d.x-k*n.x,y:d.y-k*n.y};
+    if(clear(v)&&k*k<error){best=v;error=k*k;}
   }
-  return pos;
+  return best;
+}
+function firstContact(p:Spawn,d:V,obstacles:Box[]){
+  let time=Infinity,normals:V[]=[];
+  for(const a of parts(p))for(const b of obstacles){
+    const hit=sweep(a,b,d);if(!hit)continue;
+    if(hit.t<time-EPS){time=hit.t;normals=[];}
+    if(Math.abs(hit.t-time)<=EPS&&!normals.some(n=>dot(n,hit.n)>1-EPS))normals.push(hit.n);
+  }
+  return {time,normals};
+}
+function translate(p:Spawn,d:V,obstacles:Box[],slide:boolean){
+  const pose={...p};
+  let contact=false;
+  if(!obstacles.length)return {pose:{...pose,x:pose.x+d.x,y:pose.y+d.y},contact};
+  for(let i=0;i<4;i++){
+    const len=Math.hypot(d.x,d.y);if(len<EPS)break;
+    const {time,normals}=firstContact(pose,d,obstacles);
+    const part=normals.length?Math.max(0,time-GAP/len):1;
+    const candidate={...pose,x:pose.x+d.x*part,y:pose.y+d.y*part};
+    // Retain the last valid pose at complex multi-wall junctions.
+    if(!overlaps(candidate,obstacles))Object.assign(pose,candidate);
+    else {contact=true;break;}
+    if(!normals.length)break;
+    contact=true;if(!slide)break;
+    d=slideVector({x:d.x*(1-part),y:d.y*(1-part)},normals);
+  }
+  return {pose,contact};
+}
+export function movedTank(p:Spawn,d:V,walls:Rect[],other?:Spawn):Spawn{
+  return translate(p,d,[...nearWalls(p,walls,d).map(wallBox),...(other?parts(other):[])],true).pose;
+}
+const escapeOffsets:V[]=[X,{x:-1,y:0},Y,{x:0,y:-1},
+  ...[-1,1].flatMap(x=>[-1,1].map(y=>({x:x*Math.SQRT1_2,y:y*Math.SQRT1_2})))];
+function turnWithClearance(p:Spawn,amount:number,wallShapes:Box[],obstacles:Box[],room:number):Spawn{
+  const angle=safeAngle(p,amount,obstacles),target=p.angle+amount;
+  if(Math.abs(target-angle)<EPS||!overlaps({...p,angle:target},wallShapes))return {...p,angle};
+  // A wall can pin the corner of a tread even when the center can still move.
+  // Search only a small nearby clearance, and accept it only if it unlocks the requested turn.
+  const movedFrom={...p,angle};let best=movedFrom,left=Math.abs(target-angle),shift=0;
+  for(const n of escapeOffsets){
+    const d={x:n.x*room,y:n.y*room};
+    const q=translate(movedFrom,d,obstacles,false).pose;
+    const dis=Math.hypot(q.x-p.x,q.y-p.y);
+    if(dis<EPS)continue;
+    const next=safeAngle(q,target-angle,obstacles),remain=Math.abs(target-next);
+    if(remain<left-1e-5||Math.abs(remain-left)<1e-5&&dis<shift-EPS){
+      best={...q,angle:next};left=remain;shift=dis;
+    }
+  }
+  return best;
+}
+export function driveShape(p:Spawn,amount:number,travel:number,walls:Rect[],other?:Spawn):Spawn{
+  if(!amount&&!travel)return p;
+  const wallShapes=nearWalls(p,walls,{x:0,y:0},Math.abs(travel)+1).map(wallBox);
+  const obstacles=[...wallShapes,...(other?parts(other):[])];
+  const step=(q:Spawn,distance:number,slide:boolean)=>translate(q,{x:Math.cos(q.angle)*distance,y:Math.sin(q.angle)*distance},obstacles,slide);
+  const angle=safeAngle(p,amount,obstacles);
+  const advanced=step({...p,angle},travel,true);
+  if(!amount||Math.abs(angle-(p.angle+amount))<EPS&&(!travel||!advanced.contact))return advanced.pose;
+  // Normal control stays full-speed. When combined movement is blocked, retry
+  // in five smaller pieces, keeping every accepted position and turn.
+  let q=p;
+  const count=travel?5:1;
+  for(let i=0;i<count;i++){
+    q=turnWithClearance(q,amount/count,wallShapes,obstacles,.9/count);
+    q=step(q,travel/count,true).pose;
+  }
+  return q;
 }
 export function tankHitTime(p:V,d:V,r:number,tank:Spawn):number|null{
   const {u,v}=axes(tank.angle),delta={x:p.x-tank.x,y:p.y-tank.y};

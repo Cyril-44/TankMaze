@@ -119,6 +119,7 @@ export class PracticeBot {
   private old:V|null=null;
   private stuck=0;
   private waypoint:V|null=null;
+  private waypointAt=0;
   private escapeUntil=0;
   private waitingFire=false;
   private nextFire=0;
@@ -165,13 +166,23 @@ export class PracticeBot {
     const visible=!firstWall(me,vec(me,destination),21,g.map.walls);
     if(!this.waypoint&&!visible&&!escape){
       const next=nextMazeCell(g.map,me,destination);
-      if(next)this.waypoint=firstWall(me,vec(me,next),22,g.map.walls)?center:next;
+      if(next){this.waypoint=firstWall(me,vec(me,next),22,g.map.walls)?center:next;this.waypointAt=g.tick;}
     }
     const goal=escape?center:this.waypoint??destination;
     const keepAim=aimed!==null&&g.tick>=this.escapeUntil&&!prize&&d<205;
     const desired=keepAim?aimed:angle(me,goal);
     this.aim=keepAim?aimed:null;
     const threats=traceThreats(g,me);
+    // Near a waypoint, line up first instead of carving a tight circle around it.
+    const nearGoal=dist(me,goal);
+    const urgent=threats.some((row,i)=>i%3===0&&row.some(b=>(b.owner!==me.id||b.armed)&&dist(b.to,me)<44));
+    if(!keepAim&&!urgent&&nearGoal>8&&nearGoal<40&&enemy.alive&&(this.waypoint!==null&&g.tick-this.waypointAt>38||escape)){
+      const forward=wrap(desired-me.angle),backward=wrap(desired+Math.PI-me.angle);
+      const reverse=Math.abs(backward)+.15<Math.abs(forward),diff=reverse?backward:forward;
+      const turn=Math.abs(diff)<TURN*.58?0:Math.sign(diff);
+      this.aim=reverse?desired+Math.PI:desired;
+      return {throttle:Math.abs(diff)>.47?0:reverse?-1:1,turn,fire:false};
+    }
     let best=-Infinity,selection=moves[0];
     for(const m of moves){
       let p:Spawn=me,risk=0;

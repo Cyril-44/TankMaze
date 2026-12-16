@@ -1,4 +1,4 @@
-import {movedTank,tankHitTime,turnTank} from './tank-shape.ts';
+import {driveShape,tankHitTime} from './tank-shape.ts';
 export {movedTank} from './tank-shape.ts';
 import {beginEquipmentTick,collectEquipment,explodeFrag,immobilized,newArsenal,steer,updateMines,useEquipment,type Arsenal,type Equipment,type Projectile} from './weapons.ts';
 export type V = {x:number;y:number};
@@ -20,7 +20,7 @@ export const CFG = {
   speed:4*unitScale*REFERENCE_FPS, reverse:2.5*unitScale*REFERENCE_FPS,
   turn:10*Math.PI/180*REFERENCE_FPS, shotSpeed:4.5*unitScale*REFERENCE_FPS,
   shotTicks:250*HZ/REFERENCE_FPS, muzzle:CELL*4.5/16,
-  maxShots:5, lastStandTicks:(125-50)*HZ/REFERENCE_FPS, wallSlide:.62, wallNear:.65
+  maxShots:5, lastStandTicks:(125-50)*HZ/REFERENCE_FPS
 };
 export const idle:Input={throttle:0,turn:0,fire:false};
 const EPS=1e-8, PAD=1e-5;
@@ -109,9 +109,10 @@ export function fly(ball:Ball,map:MapData,targets:Tank[],events:GameEvent[]):num
   return null;
 }
 export function driveTank(p:Spawn,cmd:Input,map:MapData,other?:Spawn):Spawn{
-  const angle=turnTank(p,clamp(cmd.turn,-1,1)*CFG.turn*DT,map.walls,other)%(Math.PI*2);
-  const thrust=clamp(cmd.throttle,-1,1), len=thrust*(thrust>=0?CFG.speed:CFG.reverse)*DT;
-  return movedTank({...p,angle},{x:Math.cos(angle)*len,y:Math.sin(angle)*len},map.walls,other);
+  const rotation=clamp(cmd.turn,-1,1)*CFG.turn*DT;
+  const thrust=clamp(cmd.throttle,-1,1),travel=thrust*(thrust>=0?CFG.speed:CFG.reverse)*DT;
+  const moved=driveShape(p,rotation,travel,map.walls,other);
+  return {x:moved.x,y:moved.y,angle:moved.angle%(Math.PI*2)};
 }
 export function tick(g:Game,inputs:readonly Input[]){
   g.events=[];

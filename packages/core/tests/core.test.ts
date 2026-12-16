@@ -17,7 +17,7 @@ test('forward, reverse, and turn are independent of rendering',()=>{
 });
 test('tank slides along wall; also cannot pass into another tank',()=>{
  const wall={x:50,y:0,w:2,h:100};
- let p=movedTank({x:20,y:30,angle:0},{x:60,y:20},[wall]);near(p.x,50-nose);const t=(50-nose-20)/60;near(p.y,30+20*t+20*(1-t)*CFG.wallSlide);
+ let p=movedTank({x:20,y:30,angle:0},{x:60,y:20},[wall]);near(p.x,50-nose);near(p.y,50);
  p=movedTank({x:20,y:30,angle:0},{x:60,y:0},[],{x:65,y:30,angle:0});near(p.x,65-TANK_TREADS[0].w);near(p.y,30);
 });
 test('rounded wall corner sweeps a circle without a phantom square hit',()=>{
@@ -98,14 +98,14 @@ test('both spawn cells and all 48 tile centers connect through the demo maze',()
  }
  assert.equal(seen.size,48);
 });
-test('grazing slows down while release away from a wall stays at full pace',()=>{
+test('parallel motion and retreat keep full pace; only the inward component is blocked',()=>{
  const wall={x:50,y:0,w:8,h:100},p={x:50-nose-.00001,y:30,angle:0};
- near(movedTank(p,{x:0,y:10},[wall]).y,30+10*CFG.wallSlide);
+ near(movedTank(p,{x:0,y:10},[wall]).y,40);
  near(movedTank(p,{x:-5,y:10},[wall]).y,40);
  near(movedTank({...p,x:p.x-3},{x:0,y:10},[wall]).y,40);
  let q=p;
  for(let i=0;i<10;i++)q=movedTank(q,{x:.05,y:2},[wall]);
- near(q.y,30+20*CFG.wallSlide);
+ near(q.y,50);
  assert.equal(tankOverlaps(q,[wall]),false);
 });
 test('normal shot lifetime is exactly ten seconds before the next update drops it',()=>{
