@@ -9,7 +9,7 @@ const V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
-export function makeServer({html,autoTick=true,proxy=false,now=()=>performance.now(),selectMap=nextMaze}={}){
+export function makeServer({html,autoTick=true,proxy=false,pagesOrigin=null,now=()=>performance.now(),selectMap=nextMaze}={}){
   if(!html)throw new Error('No built page. Run npm run build first.');
   const rooms=new Map(), sessions=new Map();
   const http=createServer((req,res)=>{
@@ -27,7 +27,11 @@ export function makeServer({html,autoTick=true,proxy=false,now=()=>performance.n
   http.on('upgrade',(req,socket,head)=>{
     const origin=req.headers.origin;
     let allowed=false;
-    try{const url=new URL(origin);allowed=(url.protocol==='https:'||!proxy&&url.protocol==='http:')&&url.host===req.headers.host?.toLowerCase();}catch{}
+    try{
+      const url=new URL(origin);
+      const sameHost=(url.protocol==='https:'||!proxy&&url.protocol==='http:')&&url.host===req.headers.host?.toLowerCase();
+      allowed=origin===url.origin&&(sameHost||proxy&&url.protocol==='https:'&&url.origin===pagesOrigin);
+    }catch{}
     if(req.url!=='/ws'||!allowed||sessions.size>=40){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
   });
@@ -39,8 +43,15 @@ export function makeServer({html,autoTick=true,proxy=false,now=()=>performance.n
   const sendAll=(r,m)=>{for(const s of r.seats)if(s)send(s.ws,m);};
   const waiting=r=>sendAll(r,{type:'waiting'});
   const state=r=>{
-    sendAll(r,{type:'state',round:r.round,ready:r.ready.size,
-      ack:r.seats.map(s=>s?.input.seq??-1),game:{...r.game,events:r.events}});
+    const {map,...live}=r.game;
+    const common={type:'state',round:r.round,ready:r.ready.size,ack:r.seats.map(s=>s?.input.seq??-1)};
+    const data={...live,events:r.events};
+    for(const s of r.seats){
+      if(!s)continue;
+      const needsMap=!s.compact||s.mapRound!==r.round;
+      send(s.ws,{...common,game:needsMap?{...data,map}:data});
+      s.mapRound=r.round;
+    }
     r.events=[];
   };
   function start(r){
@@ -50,8 +61,8 @@ export function makeServer({html,autoTick=true,proxy=false,now=()=>performance.n
     for(const s of r.seats)if(s)s.input=zero();
     state(r);
   }
-  function enter(s,r,seat){
-    r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();
+  function enter(s,r,seat,compact){
+    r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();s.compact=compact;s.mapRound=-1;
     send(s.ws,{type:'joined',code:r.code,seat});
     if(r.seats.every(Boolean))start(r);
     else waiting(r);
@@ -82,7 +93,7 @@ export function makeServer({html,autoTick=true,proxy=false,now=()=>performance.n
         if(s.room)return fail(s,'already_in_room');
         if(rooms.size>=20)return fail(s,'server_full');
         const code=uniqueCode(),r={code,seats:[null,null],ready:new Set(),round:0,score:[0,0],game:null,events:[],nextRoundAt:null};
-        rooms.set(code,r);enter(s,r,0);return;
+        rooms.set(code,r);enter(s,r,0,m.compact===true);return;
       }
       case 'join': {
         if(s.room)return fail(s,'already_in_room');
@@ -91,7 +102,7 @@ export function makeServer({html,autoTick=true,proxy=false,now=()=>performance.n
         if(!r)return fail(s,'missing_room');
         const slot=r.seats.findIndex(p=>!p);
         if(slot===-1)return fail(s,'room_full');
-        enter(s,r,slot);return;
+        enter(s,r,slot,m.compact===true);return;
       }
       case 'input': {
         if(!s.room?.game)return;

@@ -111,7 +111,7 @@ assert.equal(nodes.get('local-controls').hidden,false);
 nodes.get('room-toggle').onclick();
 assert.equal(nodes.get('room-panel').hidden,false);
 nodes.get('create-room').onclick();mock.emit('open');
-assert.deepEqual(mock.sent.pop(),{v:1,type:'create'});
+assert.deepEqual(mock.sent.pop(),{v:1,type:'create',compact:true});
 mock.emit('message',{v:1,type:'joined',code:'ABC234',seat:0});
 assert.equal(nodes.get('share-code').value,'ABC234');
 assert.equal(nodes.get('match-state').textContent,'等待队友');
@@ -123,6 +123,11 @@ const previewGame=newGame(generateMaze(100)), laser=WEAPONS.laser.color;
 mock.emit('message',{v:1,type:'state',game:previewGame,round:1,ready:0});
 globalThis.testScene.draw();
 assert.deepEqual(testSize,[previewGame.map.width,previewGame.map.height]);
+const {map:cachedMap,...smallState}=newGame(generateMaze(100));
+mock.emit('message',{v:1,type:'state',game:{...smallState,tick:3},round:1,ready:0});
+globalThis.testScene.draw();
+assert.deepEqual(testSize,[cachedMap.width,cachedMap.height]);
+
 for(const [w,h] of [[4,10],[12,4],[4,5]]){
   const c=76,m=makeMap(w,h,[],[],[{x:38,y:38,angle:0},{x:150,y:150,angle:Math.PI}]);
   mock.emit('message',{v:1,type:'state',game:newGame(m),round:1,ready:0});

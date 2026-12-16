@@ -98,3 +98,31 @@ test('two real sockets: invite, capacity, authority, input expiry, 10 scored rou
  }finally{await app.close();}
 });
 
+test('Pages origin is exact; compact clients get one map per round, including rejoin',async()=>{
+ const origin='https://wdwsy.github.io';
+ const app=makeServer({html:'ok',proxy:true,pagesOrigin:origin,autoTick:false});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ try{
+   await assert.rejects(client(base,'https://wdwsy.github.io.invalid').open,/403/);
+   await assert.rejects(client(base,'http://wdwsy.github.io').open,/403/);
+   const a=client(base,origin),b=client(base,'https://127.0.0.1:'+app.http.address().port);
+   await Promise.all([a.open,b.open]);
+   a.send({type:'create',compact:true});
+   const {code}=await a.wait(is('joined'));
+   b.send({type:'join',code});await b.wait(is('joined'));
+   assert.ok((await a.wait(state(1))).game.map.walls.length);
+   assert.ok((await b.wait(state(1))).game.map.walls.length);
+   for(let i=0;i<6;i++)app.step();
+   assert.equal((await a.wait(m=>state(1)(m)&&m.game.tick>0)).game.map,undefined);
+   assert.ok((await b.wait(m=>state(1)(m)&&m.game.tick>0)).game.map);
+   a.send({type:'ready'});b.send({type:'ready'});
+   assert.ok((await a.wait(state(2))).game.map.walls.length);
+   await b.close();
+   await a.wait(is('waiting'));
+   const c=client(base,origin);await c.open;
+   c.send({type:'join',code,compact:true});await c.wait(is('joined'));
+   assert.ok((await a.wait(state(3))).game.map.walls.length);
+   assert.ok((await c.wait(state(3))).game.map.walls.length);
+ }finally{await app.close();}
+});
