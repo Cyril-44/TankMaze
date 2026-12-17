@@ -1,11 +1,14 @@
+import {cleanChat,validRadio} from '../../packages/core/src/comms';
 import {MAX_ROOM_PLAYERS,type Game,type Input,type MapData} from '../../packages/core/src/index';
 export type Roster=({nick:string;playing:boolean}|null)[];
+export type RoomPost={v:1;seat:number}&({type:'chat';text:string}|{type:'radio';id:number});
 export type HostMessage =
-  | {v:1;type:'joined';code:string;seat:number;capacity?:number}
+  | RoomPost
+  | {v:1;type:'joined';code:string;seat:number;capacity?:number;chat?:boolean}
   | {v:1;type:'waiting';capacity?:number}
   | {v:1;type:'roster';players:Roster}
   | {v:1;type:'state';game:Game;round:number;ready:number}
-  | {v:1;type:'error';reason:string};
+  | {v:1;type:'error';reason:string;draft?:string};
 type WireState={v:1;type:'state';game:Omit<Game,'map'>&{map?:MapData};round:number;ready:number};
 type WireMessage=Exclude<HostMessage,{type:'state'}>|WireState;
 type Lobby=({type:'create';capacity:number;listed?:boolean;name?:string}|{type:'join';code:string})&{nick:string};
@@ -37,6 +40,12 @@ export class RoomLink {
         }else if(m.type==='joined'||m.type==='waiting'){
           this.map=null;this.round=-1;
           onMessage(m);
+        }else if(m.type==='chat'||m.type==='radio'){
+          if(!Number.isInteger(m.seat)||m.seat<0||m.seat>=MAX_ROOM_PLAYERS)return;
+          if(m.type==='chat'){
+            const text=cleanChat(m.text);
+            if(text)onMessage({...m,text});
+          }else if(validRadio(m.id))onMessage(m);
         }else if(m.type==='roster'){
           if(Array.isArray(m.players)&&m.players.length<=MAX_ROOM_PLAYERS&&
             m.players.every(p=>p===null||typeof p.nick==='string'&&typeof p.playing==='boolean'))onMessage(m);
@@ -47,6 +56,8 @@ export class RoomLink {
   }
   private send(payload:object){if(this.ws.readyState===WebSocket.OPEN)this.ws.send(JSON.stringify({v:1,...payload}));}
   input(inputs:Input){this.send({type:'input',seq:++this.seq,...inputs});}
+  chat(text:string){this.send({type:'chat',text});}
+  radio(id:number){this.send({type:'radio',id});}
   ready(){this.send({type:'ready'});}
   close(){this.ws.close();}
 }

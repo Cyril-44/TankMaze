@@ -254,3 +254,40 @@ test('FFA scores stay with connected players and cannot be inherited by replacem
    assert.deepEqual((await e.wait(state(3))).game.stats[0],{kills:0,deaths:0});
  }finally{await app.close();}
 });
+
+test('room chat and radio use trusted seats, isolate rooms and limit bursts without blocking input',async()=>{
+ let now=0;
+ const app=makeServer({pagesOrigin:'http://127.0.0.1:5173',autoTick:false,now:()=>now});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ try{
+   const [a,b,c,d]=Array.from({length:4},()=>client(base));
+   await Promise.all([a,b,c,d].map(p=>p.open));
+   a.send({type:'create',capacity:8});const room=await a.wait(is('joined'));
+   assert.equal(room.chat,true);
+   c.send({type:'create'});const other=await c.wait(is('joined'));
+   d.send({type:'join',code:other.code});await d.wait(state(1));
+   b.send({type:'chat',text:'hi',code:room.code});assert.equal((await b.wait(is('error'))).reason,'not_playing');
+   b.send({type:'join',code:room.code,maxSeats:16});await b.wait(state(1));
+   for(const text of [null,{},' \n\t ','\u202e','字'.repeat(121)]){
+     a.send({type:'chat',text});assert.equal((await a.wait(is('error'))).reason,'invalid_chat');
+   }
+   for(const id of ['1',1.5,-1,0,9]){
+     a.send({type:'radio',id});assert.equal((await a.wait(is('error'))).reason,'invalid_chat');
+   }
+   a.send({type:'chat',seat:1,nick:'Fake',code:other.code,text:'  你好\n\u202e朋友 <b>  '});
+   const sent=await a.wait(is('chat'));
+   assert.deepEqual(sent,{v:1,type:'chat',seat:0,text:'你好 朋友 <b>'});
+   assert.deepEqual(sent,await b.wait(is('chat')));
+   a.send({type:'radio',id:4,text:'forged',seat:1});
+   assert.deepEqual(await b.wait(is('radio')),{v:1,type:'radio',seat:0,id:4});
+   a.send({type:'chat',text:'a'});a.send({type:'radio',id:2});a.send({type:'chat',text:'b'});
+   assert.deepEqual(await a.wait(is('error')),{v:1,type:'error',reason:'chat_limit',draft:'b'});
+   b.send({type:'radio',id:8});await a.wait(m=>is('radio')(m)&&m.seat===1);
+   a.send(input(7,1));await pause();for(let i=0;i<3;i++)app.step();
+   await b.wait(m=>state(1)(m)&&m.ack[0]===7);
+   now=5000;a.send({type:'chat',text:'恢复'});
+   await b.wait(m=>is('chat')(m)&&m.text==='恢复');
+   for(const p of [c,d])assert.equal(p.queue.some(m=>is('chat')(m)||is('radio')(m)),false);
+ }finally{await app.close();}
+});

@@ -1,3 +1,4 @@
+import { cleanChat, validRadio } from '../packages/core/src/comms.ts';
 import { createServer } from 'node:http';
 import { randomInt, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
@@ -71,7 +72,8 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
   function enter(s,r,seat,m){
     r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();s.compact=m.compact===true;s.mapRound=-1;
     s.nick=typeof m.nick==='string'?Array.from(m.nick.replace(/[\p{C}]/gu,'').trim()).slice(0,12).join(''):'';
-    send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length});
+    s.chatTimes=[];
+    send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length,chat:true});
     if(!r.game){
       if(count(r)>=2)start(r);
       else waiting(r);
@@ -154,6 +156,22 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
         if(online()>=MAX_PLAYERS)return fail(s,'server_full');
         if(r.seats.length>2&&(!Number.isInteger(m.maxSeats)||m.maxSeats<r.seats.length))return fail(s,'invalid_message');
         enter(s,r,slot,m);return;
+      }
+      case 'chat':
+      case 'radio': {
+        if(!s.room?.game)return fail(s,'not_playing');
+        const radio=m.type==='radio',text=radio?'':cleanChat(m.text);
+        if(radio?!validRadio(m.id):!text)return fail(s,'invalid_chat');
+        // Share one rolling limit between typed messages and radio calls.
+        s.chatTimes=s.chatTimes.filter(t=>at-t<5000);
+        if(s.chatTimes.length>=4){
+          // Return rejected text to this sender only, so the draft can be retried.
+          send(s.ws,{type:'error',reason:'chat_limit',...(radio?{}:{draft:text})});
+          return;
+        }
+        s.chatTimes.push(at);
+        sendAll(s.room,{type:m.type,seat:s.seat,...(radio?{id:m.id}:{text})});
+        return;
       }
       case 'input': {
         if(!s.room?.game||!s.room.game.tanks[s.seat].alive)return;
