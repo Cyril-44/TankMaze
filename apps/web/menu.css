@@ -87,12 +87,12 @@ main:not([data-view=play]) :is(#round-overlay,#telemetry){display:none}
 #room-panel .wrap{width:min(calc(100% - 2 * var(--gap)),1360px);margin-inline:auto}
 .browser-head,#dock{background:#172e36f7;border:0 solid #0d1a22}
 .browser-head{display:block;border-bottom-width:4px;box-shadow:inset 0 -3px #375352;margin:0}
-.browser-head .wrap,.tools,.tree-caption,.dock-heading,#room-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.browser-head .wrap,.tools,.tree-caption,.dock-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .browser-head .wrap{padding:clamp(16px,3.2vh,34px) 0;flex-wrap:wrap}
 .browser-head h2{display:flex;align-items:center;gap:14px;font-size:clamp(24px,2.5vw,36px)}
 .browser-head svg{width:1.32em;shape-rendering:crispEdges}
 .tools{flex-wrap:wrap;gap:9px}
-.tools button,#room-actions button{font-size:15px;padding:10px 18px 12px}
+.tools button,.branch-actions button{font-size:15px;padding:10px 18px 12px}
 #close-servers{margin-left:10px}
 .tree-scroll{overflow:auto;flex:1;min-height:0;scrollbar-color:#8fb3a0 #10232b;scrollbar-gutter:stable both-edges}
 .tree-caption{padding:clamp(14px,3vh,32px) 0 14px;text-shadow:1px 2px #10232b}
@@ -132,22 +132,13 @@ main:not([data-view=play]) :is(#round-overlay,#telemetry){display:none}
 .dock-heading{font-size:15px;overflow-wrap:anywhere}
 .dock-heading small{margin-right:10px}
 #current-address{margin-left:8px}
-#room-actions{margin-top:14px}
-#room-actions .line{flex-wrap:nowrap;margin:0}
-#room-actions label,#room-actions button{white-space:nowrap}
-#room-actions input:not([type=checkbox]){width:180px;flex:0 1 auto;min-width:0}
-#room-actions label{font-size:15px;cursor:pointer}
 #room-status{margin:10px 0 0}
 #room-status:empty{display:none}
 #room-panel[data-waiting=true]{align-items:center;justify-content:center}
 #room-panel[data-waiting=true] #dock{width:min(92vw,500px);padding:25px;max-height:95dvh;overflow:auto;border-width:4px}
 #room-panel[data-waiting=true] .wrap{width:100%}
 @media(max-width:950px){
- #room-actions{flex-wrap:wrap}
- #room-actions .line{flex:auto}
- #room-actions .create{justify-content:flex-end}
- #room-actions input:not([type=checkbox]){flex:1;width:115px}
- .tools button,#room-actions button{font-size:14px;padding:8px 11px 10px}
+ .tools button,.branch-actions button{font-size:14px;padding:8px 11px 10px}
  .choose-host{gap:12px;padding:13px}
  .choose-host svg{width:30px}
  #close-servers{margin-left:0}
@@ -175,11 +166,7 @@ main:not([data-view=play]) :is(#round-overlay,#telemetry){display:none}
  .open-room{padding:10px;gap:8px}
  .open-room svg{width:25px}.open-room strong{margin-left:2px}
  #dock{padding:12px 0 16px}
- #room-actions{gap:8px;margin-top:10px}
- #room-actions .line{width:100%;gap:6px}
- #room-actions .create{justify-content:space-between}
- #room-actions label,.dock-heading small,#current-address{font-size:12px}
- #room-actions input:not([type=checkbox]){font-size:13px;padding:8px}
+ .dock-heading small,#current-address{font-size:12px}
  .dock-heading .signal{display:none}
  #room-status{font-size:13px}
 }
@@ -189,4 +176,21 @@ main:not([data-view=play]) :is(#round-overlay,#telemetry){display:none}
  .browser-head .wrap{padding:8px 0}
  .tree-caption{padding:8px 0}
  #dock{padding:12px 0}
+}
+
+/* The last branch of each expanded server owns both room actions. */
+.room-group .branch-actions{display:flex;align-items:center;gap:10px;padding-block:10px 4px}
+.branch-actions button{font-size:14px;padding:8px 18px 10px}
+#room-panel[data-waiting=false] .dock-heading{display:none}
+#room-panel[data-waiting=false] #dock:has(#room-status:empty){display:none}
+#room-panel[data-waiting=false] #room-status{margin:0}
+#room-actions{width:min(460px,94vw)}
+#action-host{margin:5px 0 20px;color:var(--mint);overflow-wrap:anywhere}
+#room-actions .visibility{display:flex;align-items:center;gap:8px;cursor:pointer}
+#room-actions .visibility:has(input:disabled){opacity:.65}
+#code-error{color:#ffe4a1}
+#code-error:empty{display:none}
+@media(max-width:480px){
+ .room-group .branch-actions{gap:6px}
+ .branch-actions button{padding-inline:6px;flex:1}
 }

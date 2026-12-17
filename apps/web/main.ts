@@ -111,7 +111,6 @@ const servers=serverPicker(status,()=>setView('rooms'),code=>{
 function lobbyButtons(){
   $('#browser-list').hidden=!!link;
   $('#room-panel').dataset.waiting=String(!!link);
-  $('#room-actions').hidden=!!link;
   $('#current-status').hidden=!!link;
   $('#room-code').toggleAttribute('disabled',!!link);
   $('#invite-link').hidden=true;
@@ -193,7 +192,7 @@ function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String
 function readKeys(k:readonly string[]):Input{const forward=down.has(k[0]),back=down.has(k[1]);return {throttle:forward?(back ? .375 : 1):(back?-1:0),turn:+down.has(k[3])-+down.has(k[2]),fire:down.has(k[4])};}
 function read(i:number):Input{return readKeys(layouts[i]);}
 window.addEventListener('keydown',e=>{
-  if($<HTMLDialogElement>('#servers').open||e.ctrlKey||e.metaKey||e.altKey)return;
+  if($<HTMLDialogElement>('#servers').open||$<HTMLDialogElement>('#room-actions').open||e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.code==='Escape'&&!binding){
     e.preventDefault();if(e.repeat)return;
     if(view==='play')setView('pause');
@@ -243,7 +242,7 @@ function chooseServer(){
   servers.open();
 }
 function exitRoom(){
-  const old=link;leaveOnline();old?.close();status('已退出房间。');
+  const old=link;leaveOnline();old?.close();status('');
 }
 function done(){setView(view==='pausedSettings'?'pause':'home');}
 $('#solo-mode').onclick=()=>selectMode('solo');
@@ -251,7 +250,6 @@ $('#local-mode').onclick=()=>selectMode('local');
 $('#room-toggle').onclick=chooseServer;
 function closeBrowser(){servers.stop();setView('home');$('#room-toggle').focus();}
 $('#close-servers').onclick=closeBrowser;
-$('#listed').onchange=()=>$('#room-name').hidden=!$<HTMLInputElement>('#listed').checked;
 $('#options').onclick=()=>setView('settings');
 $('#pause-options').onclick=()=>setView('pausedSettings');
 $('#done').onclick=done;
@@ -267,10 +265,17 @@ document.addEventListener('fullscreenchange',()=>{
   $('#fullscreen span').textContent=document.fullscreenElement?'退出全屏':'全屏';
   if(!document.fullscreenElement&&view==='play')setView('pause');
 });
-$('#create-room').onclick=()=>openRoom(true);
-$('#join-room').onclick=()=>openRoom(false);
-$('#room-code').addEventListener('keydown',e=>{if((e as KeyboardEvent).key==='Enter'){e.preventDefault();openRoom(false);}});
-$('#room-code').addEventListener('focus',()=>{down.clear();sendLocalInput(performance.now(),true);});
+$('#create-form').onsubmit=e=>{
+  e.preventDefault();$<HTMLDialogElement>('#room-actions').close();openRoom(true);
+};
+$('#join-form').onsubmit=e=>{
+  e.preventDefault();
+  const code=$<HTMLInputElement>('#room-code').value.trim().toUpperCase();
+  if(!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(code)){
+    $('#code-error').textContent=messages.bad_code;return;
+  }
+  $<HTMLDialogElement>('#room-actions').close();openRoom(false);
+};
 $('#leave-room').onclick=exitRoom;
 $('#copy-code').onclick=async()=>{
   const field=$<HTMLInputElement>('#share-code');

@@ -15,6 +15,8 @@ const listeners={};
 function mockNode(){
   return {dataset:{},classList:{toggle(){}},append(){},replaceChildren(){},setAttribute(){},querySelector:mockNode};
 }
+nodes.get('room-actions').close=()=>{};
+for(const id of ['create-form','join-form'])nodes.get(id).querySelector=mockNode;
 nodes.get('saved-servers').replaceChildren=()=>{};
 nodes.get('saved-servers').append=()=>{};
 globalThis.document={querySelector:selectors,createElement:mockNode,addEventListener(){}};
@@ -118,7 +120,7 @@ listeners.keyup(event('ArrowUp'));
 nodes.get('local-mode').onclick();
 assert.equal(nodes.get('play-mode').textContent,'本地双人');
 assert.equal(nodes.get('game').dataset.view,'play');
-nodes.get('create-room').onclick();mock.emit('open');
+nodes.get('create-form').onsubmit({preventDefault(){}});mock.emit('open');
 assert.deepEqual(mock.sent.pop(),{v:1,type:'create',listed:false,name:'',compact:true});
 mock.emit('message',{v:1,type:'joined',code:'ABC234',seat:0});
 assert.equal(nodes.get('share-code').value,'ABC234');

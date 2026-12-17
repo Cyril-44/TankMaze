@@ -55,6 +55,8 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
   const dialog=el<HTMLDialogElement>('servers'),form=el<HTMLFormElement>('server-form');
   const address=el<HTMLInputElement>('server-address'),name=el<HTMLInputElement>('server-name');
   const room=el<HTMLInputElement>('room-code');
+  const actions=el<HTMLDialogElement>('room-actions');
+  const roomName=el<HTMLInputElement>('room-name');
   const saved:Entry[]=[];
   let current=preset;
   try{
@@ -94,8 +96,10 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
     el('current-address').textContent=new URL(current.url).host;
     const status=statuses.get(current.url);
     paint(el('current-status'),status);
-    listed.disabled=!status?.rooms;
-    if(listed.disabled){listed.checked=false;el('room-name').hidden=true;}
+    if(!actions.open){
+      listed.disabled=!status?.rooms;
+      if(listed.disabled){listed.checked=false;roomName.hidden=true;}
+    }
   }
   function select(entry:Entry){
     if(current.url!==entry.url){
@@ -110,6 +114,41 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
       button.setAttribute('aria-current',String(current.url===url));
     }
     show();
+  }
+  function roomDialog(entry:Entry,create:boolean,code=''){
+    select(entry);
+    el('action-title').textContent=create?'创建房间':'加入房间';
+    el('action-host').textContent=entry.name+' · '+new URL(entry.url).host;
+    el('create-form').hidden=!create;
+    el('join-form').hidden=create;
+    room.value=code;
+    el('code-error').textContent=code?'请核对上方服务器地址，确认可信后再加入。':'';
+    listed.checked=false;roomName.hidden=true;roomName.value='';
+    el('privacy-info').textContent=listed.disabled?'此服务器暂不支持公开房间，可创建私密房。':'仅凭邀请码或邀请链接加入。';
+    actions.showModal();
+    if(!create)room.focus();
+  }
+  listed.onchange=()=>{
+    roomName.hidden=!listed.checked;
+    el('privacy-info').textContent=listed.checked?'有空位时，所有玩家都能在这台服务器下看到房间。':'仅凭邀请码或邀请链接加入。';
+    if(listed.checked)roomName.focus();
+  };
+  for(const id of ['create-form','join-form']){
+    el(id).querySelector<HTMLButtonElement>('.cancel-room')!.onclick=()=>actions.close();
+  }
+  function actionRow(entry:Entry){
+    const item=document.createElement('li');
+    item.className='branch-actions';
+    const create=document.createElement('button'),join=document.createElement('button');
+    create.className='action branch-create';join.className='branch-join';
+    create.textContent='创建房间';join.textContent='加入房间';
+    for(const button of [create,join]){
+      button.setAttribute('aria-haspopup','dialog');
+      button.setAttribute('aria-label',button.textContent+' · '+entry.name);
+      button.onclick=()=>roomDialog(entry,button===create);
+      item.append(button);
+    }
+    return item;
   }
   function render(entry:Entry){
     const node=nodes.get(entry.url);
@@ -132,7 +171,7 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
       empty.textContent=s?.rooms?'暂无可加入的公开房间':s?.state==='bad'?'暂时无法连接，点击「刷新列表」重试':
         s?.state==='ok'||s?.text.startsWith('旧版')?'此服务器未提供公开列表，可凭码加入':
         location.protocol==='file:'?'请从网站打开多人游戏':s?'正在查找公开房间…':'点击「刷新列表」查看房间';
-      group.append(empty);return;
+      group.append(empty,actionRow(entry));return;
     }
     for(const r of s.rooms){
       const item=document.createElement('li'),join=document.createElement('button');
@@ -142,6 +181,7 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
       join.onclick=()=>{select(entry);onJoin(r.code);};
       item.append(join);group.append(item);
     }
+    group.append(actionRow(entry));
   }
   function summary(){
     const online=Array.from(nodes.keys()).filter(url=>statuses.get(url)?.state==='ok').length;
@@ -314,8 +354,7 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
       const code=(params.get('room')??'').toUpperCase();
       if(!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(code))throw Error();
       current=hosts().find(s=>s.url===url)??(temporary={url,name:'受邀服务器'});
-      expanded.clear();expanded.add(url);room.value=code;
-      notice('请核对服务器地址，确认可信后点击「凭码加入」。');
+      expanded.clear();expanded.add(url);roomDialog(current,false,code);
     }catch{notice('邀请链接无效，请向房主索取新链接。');}
     // An invitation never initiates network traffic on its own.
     buildTree();
