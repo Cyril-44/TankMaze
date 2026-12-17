@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { CFG, makeMap } from '../packages/core/src/index.ts';
 import { makeServer } from './server.mjs';
-function client(base,origin=base){
+function client(base,origin='http://127.0.0.1:5173'){
   const ws=new WebSocket(base.replace('http:','ws:')+'/ws',{origin});
   const queue=[];
   ws.on('message',x=>queue.push(JSON.parse(x)));
@@ -29,11 +29,11 @@ test('two real sockets: invite, capacity, authority, input expiry, 10 scored rou
  let mapNo=0;
  const selectMap=()=>{const m=++mapNo;return {...makeMap(5+m%4,4+m%3,[],[[1,2,1]],[
    {x:38,y:38,angle:0},{x:270,y:38,angle:Math.PI}]),seed:m,classic:true};};
- const app=makeServer({selectMap,html:'<!doctype html><title>online</title>',autoTick:false,now:()=>now});
+ const app=makeServer({selectMap,pagesOrigin:'http://127.0.0.1:5173',autoTick:false,now:()=>now});
  await new Promise((resolve,reject)=>{app.http.once('error',reject);app.http.listen(0,'127.0.0.1',resolve);});
  const base='http://127.0.0.1:'+app.http.address().port;
  try {
-   assert.match(await (await fetch(base+'/?room=ABCD23')).text(),/online/);
+   assert.equal((await fetch(base+'/')).status,404);
    assert.equal((await fetch(base+'/healthz')).status,200);
    assert.equal((await fetch(base+'/server/server.mjs')).status,404);
    const a=client(base),b=client(base),c=client(base);
@@ -100,17 +100,24 @@ test('two real sockets: invite, capacity, authority, input expiry, 10 scored rou
 
 test('Pages origin is exact; compact clients get one map per round, including rejoin',async()=>{
  const origin='https://wdwsy.github.io';
- const app=makeServer({html:'ok',proxy:true,pagesOrigin:origin,autoTick:false});
+ const app=makeServer({pagesOrigin:origin,autoTick:false});
  await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+app.http.address().port;
  try{
    await assert.rejects(client(base,'https://wdwsy.github.io.invalid').open,/403/);
    await assert.rejects(client(base,'http://wdwsy.github.io').open,/403/);
-   const a=client(base,origin),b=client(base,'https://127.0.0.1:'+app.http.address().port);
+   await assert.rejects(client(base,'https://127.0.0.1:'+app.http.address().port).open,/403/);
+   const probe=client(base,origin);await probe.open;
+   probe.send({type:'ping'});
+   assert.deepEqual(await probe.wait(is('pong')),{v:1,type:'pong',name:'坦克迷宫',players:0,rooms:0,maxPlayers:40});
+   const a=client(base,origin),b=client(base,origin);
    await Promise.all([a.open,b.open]);
    a.send({type:'create',compact:true});
    const {code}=await a.wait(is('joined'));
    b.send({type:'join',code});await b.wait(is('joined'));
+   probe.send({type:'ping'});
+   assert.deepEqual(await probe.wait(is('pong')),{v:1,type:'pong',name:'坦克迷宫',players:2,rooms:1,maxPlayers:40});
+   await probe.close();
    assert.ok((await a.wait(state(1))).game.map.walls.length);
    assert.ok((await b.wait(state(1))).game.map.walls.length);
    for(let i=0;i<6;i++)app.step();

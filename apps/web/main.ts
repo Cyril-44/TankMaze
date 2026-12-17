@@ -1,3 +1,4 @@
+import {serverPicker} from './servers';
 import {PracticeBot} from '../../packages/core/src/bot';
 import {TANK_HULL,TANK_TREADS,TANK_SOLID,tankCorners} from '../../packages/core/src/tank-shape';
 import {CLASSIC_BODY,classicWallPoints,turretShapes,worldPoint} from '../../packages/core/src/classic-geometry';
@@ -75,7 +76,14 @@ function restart(clear=false){
   roundPause=0;round=clear?1:round+1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=clear?newGame(arenaMap,[0,0],offlineMode==='solo'):newClassicRound(arenaMap,gameState,offlineMode==='solo');bot=offlineMode==='solo'?new PracticeBot():null;clock.reset();down.clear();marks.length=0;ui();
 }
 function status(text:string){$('#room-status').textContent=text;}
+const servers=serverPicker(status);
 function lobbyButtons(){
+  $('#change-server').toggleAttribute('disabled',!!link);
+  $('#test-server').hidden=!!link;
+  $('#current-status').hidden=!!link;
+  $('#room-code').toggleAttribute('disabled',!!link);
+  $('#invite-link').hidden=true;
+
   $('#create-room').toggleAttribute('disabled',!!link);
   $('#join-room').toggleAttribute('disabled',!!link);
   $('#leave-room').hidden=!link;
@@ -93,7 +101,7 @@ function lobbyButtons(){
   $('#solo-mode').setAttribute('aria-pressed',String(solo));
   for(const id of ['#solo-mode','#local-mode']) $(id).toggleAttribute('disabled',!!link);
   $('#restart').textContent=mySeat!==null?'准备新回合 · R':'新回合 · R';
-  $('#play-mode').textContent=mySeat!==null?'邀请码联机 · '+(mySeat+1)+'P':solo?'单人陪练':'本地双人 · 01';
+  $('#play-mode').textContent=mySeat!==null?'多人联机 · '+(mySeat+1)+'P':solo?'单人陪练':'本地双人 · 01';
 }
 function leaveOnline(){
   if(suspendedGame){
@@ -122,14 +130,20 @@ function netMessage(m:HostMessage){
 function openRoom(create:boolean){
   if(link)return;
   if(!['http:','https:'].includes(location.protocol)){
-    status('离线 HTML 可以玩单人陪练和本地双人。先按 README 启动服务器，再打开它打印的网址。');return;
+    status('离线 HTML 可以玩单人陪练和本地双人。联机请打开已部署的前端网址。');return;
   }
   const code=$<HTMLInputElement>('#room-code').value.trim().toUpperCase();
   if(!create&&!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(code)){status(messages.bad_code);return;}
   status('正在连接…');
-  const current=new RoomLink(create?{type:'create'}:{type:'join',code},
+  let current:RoomLink;
+  try{
+    current=new RoomLink(servers.url(),create?{type:'create'}:{type:'join',code},
     m=>{if(link===current)netMessage(m);},
-    ()=>{if(link===current){leaveOnline();status('连接已断开。重新加入会开始新一局。');}});
+    ()=>{if(link===current){
+      const joined=mySeat!==null;leaveOnline();
+      status(joined?'连接已断开。重新加入会开始新一局。':'连接失败或超时，请检查地址、服务器状态和允许的前端来源。');
+    }});
+  }catch{status('浏览器无法连接该地址，请检查协议和端口。');return;}
   link=current;lobbyButtons();
 }
 function sendLocalInput(now:number,force=false){
@@ -143,7 +157,7 @@ function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String
 function readKeys(k:readonly string[]):Input{const forward=down.has(k[0]),back=down.has(k[1]);return {throttle:forward?(back ? .375 : 1):(back?-1:0),turn:+down.has(k[3])-+down.has(k[2]),fire:down.has(k[4])};}
 function read(i:number):Input{return readKeys(layouts[i]);}
 window.addEventListener('keydown',e=>{
-  if(e.ctrlKey||e.metaKey||e.altKey||e.target instanceof HTMLInputElement)return;
+  if($<HTMLDialogElement>('#servers').open||e.ctrlKey||e.metaKey||e.altKey||e.target instanceof HTMLInputElement)return;
   if(binding){
     if(e.repeat)return;
     if(e.code==='Tab')return;
@@ -192,6 +206,13 @@ $('#copy-code').onclick=async()=>{
   const field=$<HTMLInputElement>('#share-code');
   try{await navigator.clipboard.writeText(field.value);status('邀请码已复制。');}
   catch{field.focus();field.select();status('已选中邀请码，按 ⌘C 或 Ctrl+C 复制。');}
+};
+$('#copy-link').onclick=async()=>{
+  if(!roomCode)return;
+  const field=$<HTMLInputElement>('#invite-link');
+  field.value=servers.invite(roomCode);
+  try{await navigator.clipboard.writeText(field.value);status('已复制邀请链接，包含服务器地址和邀请码。');}
+  catch{field.hidden=false;field.focus();field.select();status('已选中邀请链接，按 ⌘C 或 Ctrl+C 复制。');}
 };
 $('#restart').onclick=()=>{restart();focusArena();};
 $('#next-round').onclick=()=>{restart();focusArena();};

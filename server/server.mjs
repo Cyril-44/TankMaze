@@ -9,30 +9,22 @@ const V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
-export function makeServer({html,autoTick=true,proxy=false,pagesOrigin=null,now=()=>performance.now(),selectMap=nextMaze}={}){
-  if(!html)throw new Error('No built page. Run npm run build first.');
+export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()=>performance.now(),selectMap=nextMaze}={}){
+  if(!pagesOrigin)throw Error('Missing frontend origin');
   const rooms=new Map(), sessions=new Map();
   const http=createServer((req,res)=>{
     const path=req.url?.split('?')[0];
     if(path==='/healthz'&&req.method==='GET'){
       res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'});res.end('ok');return;
     }
-    if(path!=='/'||!['GET','HEAD'].includes(req.method)){
-      res.writeHead(404,{'Content-Type':'text/plain'});res.end('Not found');return;
-    }
-    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
-    res.end(req.method==='HEAD'?undefined:html);
+    res.writeHead(404,{'Content-Type':'text/plain'});res.end('Not found');
   });
   const wss=new WebSocketServer({noServer:true,maxPayload:1024,perMessageDeflate:false});
   http.on('upgrade',(req,socket,head)=>{
     const origin=req.headers.origin;
-    let allowed=false;
-    try{
-      const url=new URL(origin);
-      const sameHost=(url.protocol==='https:'||!proxy&&url.protocol==='http:')&&url.host===req.headers.host?.toLowerCase();
-      allowed=origin===url.origin&&(sameHost||proxy&&url.protocol==='https:'&&url.origin===pagesOrigin);
-    }catch{}
-    if(req.url!=='/ws'||!allowed||sessions.size>=40){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
+    if(req.url!=='/ws'||origin!==pagesOrigin){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
+    // Allow a few short status queries even when all player seats are taken.
+    if(sessions.size>=48){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
   });
   const send=(ws,m)=>{
@@ -89,6 +81,12 @@ export function makeServer({html,autoTick=true,proxy=false,pagesOrigin=null,now=
     let m;try{m=JSON.parse(data.toString());}catch{return fail(s,'invalid_message');}
     if(!m||typeof m!=='object'||m.v!==V||typeof m.type!=='string')return fail(s,'invalid_message');
     switch(m.type){
+      case 'ping': {
+        let players=0;
+        for(const session of sessions.values())if(session.room)players++;
+        send(s.ws,{type:'pong',name,players,rooms:rooms.size,maxPlayers:40});
+        return;
+      }
       case 'create': {
         if(s.room)return fail(s,'already_in_room');
         if(rooms.size>=20)return fail(s,'server_full');
@@ -123,6 +121,8 @@ export function makeServer({html,autoTick=true,proxy=false,pagesOrigin=null,now=
   }
   wss.on('connection',ws=>{
     const s={ws,room:null,seat:-1,input:zero(),alive:true,rate:0,rateAt:now()};
+    const timeout=setTimeout(()=>{if(!s.room)ws.terminate();},10000);
+    ws.once('close',()=>clearTimeout(timeout));
     sessions.set(ws,s);ws.on('message',(data,binary)=>receive(s,data,binary));
     ws.on('pong',()=>s.alive=true);
     ws.on('error',()=>ws.terminate());

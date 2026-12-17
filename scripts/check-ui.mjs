@@ -4,11 +4,11 @@ import {build} from 'esbuild';
 import {generateMaze} from '../packages/core/src/maze.ts';
 import {makeMap,newGame} from '../packages/core/src/index.ts';
 import {equip,WEAPONS} from '../packages/core/src/weapons.ts';
-const html=await readFile('dist/index.html','utf8');
+const html=await readFile('dist/frontend/index.html','utf8');
 assert.ok(!/<script[^>]+src=/i.test(html),'bundle should work offline');
 const ids=[...html.slice(0,html.indexOf('<script>')).matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]);
 assert.equal(new Set(ids).size,ids.length);
-const nodes=new Map(ids.map(id=>[id,{style:{setProperty(key,value){this[key]=value;}},textContent:'',value:'',hidden:['round-overlay','telemetry','room-panel'].includes(id),setAttribute(){},toggleAttribute(){},addEventListener(){}}]));
+const nodes=new Map(ids.map(id=>[id,{dataset:{},style:{setProperty(key,value){this[key]=value;}},textContent:'',value:'',hidden:['round-overlay','telemetry','room-panel'].includes(id),setAttribute(){},toggleAttribute(){},addEventListener(){}}]));
 const canvas={focus(){},setAttribute(){},addEventListener(){}};
 const selectors=(s)=>s==='canvas'?canvas:nodes.get(s.slice(1))??null;
 const listeners={};
@@ -31,7 +31,7 @@ let mock=null;
 globalThis.WebSocket=class{
   static OPEN=1;
   events={};sent=[];readyState=1;
-  constructor(url){assert.equal(url.href,'ws://localhost:4173/ws');mock=this;}
+  constructor(url){assert.equal(url,'ws://127.0.0.1:4173/ws');mock=this;}
   addEventListener(k,fn){this.events[k]=fn;}
   send(msg){this.sent.push(JSON.parse(msg));}
   emit(k,data){this.events[k]?.(k==='message'?{data:JSON.stringify(data)}:data);}

@@ -1,15 +1,15 @@
 {
-  "name": "tank-trouble-local",
-  "version": "0.4.8-preview.1",
+  "name": "tank-trouble",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && node scripts/build.mjs",
     "test": "node --experimental-strip-types --test packages/core/tests/*.test.ts",
-    "preview": "vite preview --host 127.0.0.1",
+    "preview": "vite preview --outDir dist/frontend --host 127.0.0.1 --port 5173 --strictPort",
     "serve": "node server/serve.mjs",
-    "serve:lan": "node server/serve.mjs --lan",
+    "serve:proxy": "node server/serve.mjs --proxy",
     "test:online": "node --test server/online.test.mjs"
   },
   "dependencies": {

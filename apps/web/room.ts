@@ -12,16 +12,19 @@ export class RoomLink {
   private seq=0;
   private map:MapData|null=null;
   private round=-1;
-  constructor(action:Lobby,onMessage:(m:HostMessage)=>void,onClose:()=>void){
-    const backend=document.querySelector<HTMLMetaElement>('meta[name="tank-ws"]')?.content;
-    const url=backend?new URL(backend):new URL('/ws',location.href);
-    if(!backend)url.protocol=url.protocol==='https:'?'wss:':'ws:';
+  constructor(url:string,action:Lobby,onMessage:(m:HostMessage)=>void,onClose:()=>void){
     this.ws=new WebSocket(url);
+    const timeout=setTimeout(()=>{this.ws.close();onClose();},8000);
+    this.ws.addEventListener('close',()=>clearTimeout(timeout));
     this.ws.addEventListener('open',()=>this.send({...action,compact:true}));
     this.ws.addEventListener('message',e=>{
       try{
         const m=JSON.parse(e.data) as WireMessage;
         if(m?.v!==1)return;
+        if(m.type==='joined'){
+          if(!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(m.code)||![0,1].includes(m.seat))return;
+          clearTimeout(timeout);
+        }
         if(m.type==='state'){
           if(m.game.map){this.map=m.game.map;this.round=m.round;}
           if(!this.map||m.round!==this.round)return;
