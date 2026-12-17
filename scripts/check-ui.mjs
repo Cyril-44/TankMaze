@@ -12,7 +12,12 @@ const nodes=new Map(ids.map(id=>[id,{dataset:{},checked:false,style:{setProperty
 const canvas={focus(){},setAttribute(){},addEventListener(){}};
 const selectors=(s)=>s==='canvas'?canvas:nodes.get(s.slice(1))??null;
 const listeners={};
-globalThis.document={querySelector:selectors,addEventListener(){}};
+function mockNode(){
+  return {dataset:{},classList:{toggle(){}},append(){},replaceChildren(){},setAttribute(){},querySelector:mockNode};
+}
+nodes.get('saved-servers').replaceChildren=()=>{};
+nodes.get('saved-servers').append=()=>{};
+globalThis.document={querySelector:selectors,createElement:mockNode,addEventListener(){}};
 globalThis.window={innerWidth:1280,innerHeight:800,addEventListener(k,fn){listeners[k]=fn;}};
 globalThis.HTMLButtonElement=class{};
 globalThis.HTMLInputElement=class{};
@@ -179,8 +184,8 @@ listeners.keyup(event('KeyM'));assert.equal(mock.sent.at(-1).fire,false);
 nodes.get('restart').onclick();assert.equal(mock.sent.at(-1).type,'ready');
 // Leave room while the tab is hidden. The next polling timer should not keep Node alive.
 globalThis.document.hidden=true;
-const schedule=globalThis.setTimeout;
-globalThis.setTimeout=(...args)=>schedule(...args).unref();
+const schedule=globalThis.setInterval;
+globalThis.setInterval=(...args)=>schedule(...args).unref();
 nodes.get('leave-room').onclick();assert.equal(nodes.get('play-mode').textContent,'本地双人');
-globalThis.setTimeout=schedule;
+globalThis.setInterval=schedule;
 console.log('Offline shell and mocked UI passed: draw, keys, overlay, local restart, online create, input, rematch, leave.');

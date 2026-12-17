@@ -23,7 +23,7 @@ export function endpoint(raw:string){
   return url.href;
 }
 
-function probe(url:string,done:(s:Status)=>void,list=false){
+function probe(url:string,done:(s:Status)=>void,signal:AbortSignal){
   let ws:WebSocket;
   const failed={text:'无法连接',state:'bad'} as const;
   try{ws=new WebSocket(url);}catch{done(failed);return;}
@@ -33,8 +33,9 @@ function probe(url:string,done:(s:Status)=>void,list=false){
     finished=true;clearTimeout(timer);ws.close();done(s);
   }
   const timer=setTimeout(()=>finish({state:'bad',text:'连接超时'}),5000);
+  signal.addEventListener('abort',()=>finish(failed),{once:true});
   ws.onclose=ws.onerror=()=>finish(failed);
-  ws.onopen=()=>{start=performance.now();ws.send(JSON.stringify({v:1,type:'ping',list}));};
+  ws.onopen=()=>{start=performance.now();ws.send(JSON.stringify({v:1,type:'ping',list:true}));};
   ws.onmessage=e=>{
     try{
       const m=JSON.parse(e.data);
@@ -70,193 +71,254 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
     try{localStorage.setItem(key,JSON.stringify({list:saved,last:current.url}));}
     catch{notice('浏览器禁止保存，本次选择仅在当前页面有效。');}
   }
-  const hosts=()=>[preset,...saved,...directory.filter(d=>!saved.some(s=>s.url===d.url))];
+  const directory:Entry[]=[],tree=el('saved-servers');
+  const listed=el<HTMLInputElement>('listed');
   const statuses=new Map<string,Status>();
-  function paint(node:HTMLElement,url:string){
-    const s=statuses.get(url);
+  const expanded=new Set([current.url]);
+  const jobs=new Map<string,AbortController>();
+  const nodes=new Map<string,{row:HTMLElement,button:HTMLButtonElement,group:HTMLElement,signal:HTMLElement}>();
+  let temporary:Entry|undefined,active=false,loaded=false;
+  let timer:ReturnType<typeof setInterval>|undefined;
+  function hosts(){
+    const all=[preset,...saved,...directory];
+    if(temporary)all.push(temporary);
+    return all.filter((item,i)=>all.findIndex(s=>s.url===item.url)===i);
+  }
+  function paint(node:HTMLElement,s?:Status){
     node.title=s?.name??'';
-    node.textContent=s?.text??'未测速';
+    node.textContent=s?.text??'未检测';
     node.dataset.state=s?.state??'';
   }
   function show(){
     el('current-name').textContent=current.name;
     el('current-address').textContent=new URL(current.url).host;
-    paint(el('current-status'),current.url);
+    const status=statuses.get(current.url);
+    paint(el('current-status'),status);
+    listed.disabled=!status?.rooms;
+    if(listed.disabled){listed.checked=false;el('room-name').hidden=true;}
   }
-  let discovering=false,epoch=0,timer:ReturnType<typeof setTimeout>|undefined;
+  function select(entry:Entry){
+    if(current.url!==entry.url){
+      room.value='';listed.checked=false;el('room-name').hidden=true;
+      el<HTMLInputElement>('room-name').value='';
+      notice('');
+    }
+    current=entry;
+    if(entry!==temporary)persist();
+    for(const [url,{row,button}] of nodes){
+      row.classList.toggle('selected',current.url===url);
+      button.setAttribute('aria-current',String(current.url===url));
+    }
+    show();
+  }
+  function render(entry:Entry){
+    const node=nodes.get(entry.url);
+    if(!node)return;
+    const {button,group,signal,row}=node,s=statuses.get(entry.url);
+    const open=expanded.has(entry.url);
+    button.setAttribute('aria-expanded',String(open));
+    group.hidden=!open;
+    row.dataset.state=s?.state??'';
+    paint(signal,s);
+    if(current.url===entry.url)show();
+    if(!open)return;
+    // Preserve keyboard focus and scroll position across identical responses.
+    const fingerprint=JSON.stringify([s?.state,s?.rooms,s?.state==='pending'?s.text:'']);
+    if(group.dataset.list===fingerprint)return;
+    group.dataset.list=fingerprint;group.replaceChildren();
+    if(!s?.rooms?.length){
+      const empty=document.createElement('li');
+      empty.className='empty-room';
+      empty.textContent=s?.rooms?'暂无可加入的公开房间':s?.state==='bad'?'暂时无法连接，点击「刷新列表」重试':
+        s?.state==='ok'||s?.text.startsWith('旧版')?'此服务器未提供公开列表，可凭码加入':
+        location.protocol==='file:'?'请从网站打开多人游戏':s?'正在查找公开房间…':'点击「刷新列表」查看房间';
+      group.append(empty);return;
+    }
+    for(const r of s.rooms){
+      const item=document.createElement('li'),join=document.createElement('button');
+      join.className='open-room';
+      join.innerHTML='<svg viewBox="0 0 23 15" aria-hidden="true"><path fill="#16303b" d="M1 6h4V1h9v2h9v4h-7v1h3v5h-2v2H2v-2H0V8h1z"/><path fill="#ffcf70" d="M6 2h7v2h9v2h-9v1H6zM2 8h15v2H2z"/><path fill="#a9c8bf" d="M3 11h3v2H3zm5 0h3v2H8zm5 0h3v2h-3z"/></svg><b></b><span>1 / 2</span><strong>加入 ›</strong>';
+      join.querySelector('b')!.textContent=r.name.slice(0,24)||'房间 '+r.code;
+      join.onclick=()=>{select(entry);onJoin(r.code);};
+      item.append(join);group.append(item);
+    }
+  }
+  function summary(){
+    const online=Array.from(nodes.keys()).filter(url=>statuses.get(url)?.state==='ok').length;
+    el('summary').textContent=online+' / '+nodes.size+' 台在线';
+  }
+  function check(entry:Entry,manual=false){
+    const url=entry.url;
+    if(!active||document.hidden||location.protocol==='file:')return;
+    if(jobs.has(url)){
+      if(!manual)return;
+      jobs.get(url)?.abort();
+    }
+    const job=new AbortController();
+    jobs.set(url,job);
+    if(!statuses.has(url)||manual&&statuses.get(url)?.state==='bad'){
+      statuses.set(url,{state:'pending',text:'检测中…'});render(entry);
+    }
+    if(manual&&statuses.get(url)?.state==='ok'){
+      const loading:Status={state:'pending',text:'检测中…'};
+      const node=nodes.get(url);
+      if(node)paint(node.signal,loading);
+      if(url===current.url)paint(el('current-status'),loading);
+    }
+    probe(url,s=>{
+      jobs.delete(url);
+      if(job.signal.aborted||!active||!nodes.has(url))return;
+      statuses.set(url,s);render(entry);summary();
+    },job.signal);
+  }
+  function toggle(entry:Entry,open:boolean){
+    select(entry);
+    if(open){expanded.add(entry.url);if(active)check(entry,true);else browse();}
+    else expanded.delete(entry.url);
+    render(entry);
+  }
+  function buildTree(){
+    tree.replaceChildren();nodes.clear();
+    for(const entry of hosts()){
+      const branch=document.createElement('li'),row=document.createElement('div');
+      const button=document.createElement('button'),group=document.createElement('ul');
+      const selected=current.url===entry.url;
+      row.className='server-item'+(selected?' selected':'');
+      group.id='rooms-'+nodes.size;group.className='room-group';
+      group.setAttribute('aria-label',entry.name+'的公开房间');
+      button.className='choose-host';
+      button.setAttribute('aria-controls',group.id);
+      button.setAttribute('aria-current',String(selected));
+      button.innerHTML='<i class="caret"></i><svg viewBox="0 0 20 18" aria-hidden="true"><path fill="#101f28" d="M0 1h20v16H0z"/><path fill="currentColor" d="M1 2h18v6H1zM1 10h18v6H1z"/><path fill="#153741" d="M3 4h8v2H3zM3 12h8v2H3z"/><path fill="#fff9c7" d="M15 4h2v2h-2zM15 12h2v2h-2z"/></svg><span class="endpoint"><b></b><span></span></span><span class="signal"></span>';
+      button.querySelector('b')!.textContent=entry.name;
+      button.querySelector('.endpoint span')!.textContent=new URL(entry.url).host;
+      const signal=button.querySelector<HTMLElement>('.signal')!;
+      button.onclick=()=>toggle(entry,!expanded.has(entry.url));
+      button.onkeydown=e=>{
+        if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+          e.preventDefault();toggle(entry,e.key==='ArrowRight');
+        }
+      };
+      row.append(button);
+      if(saved.includes(entry)){
+        const change=document.createElement('button'),remove=document.createElement('button');
+        change.className=remove.className='quiet';
+        change.textContent='编辑';remove.textContent='删除';
+        change.onclick=()=>edit(entry);
+        remove.onclick=()=>{
+          if(!confirm('从收藏删除“'+entry.name+'”？'))return;
+          saved.splice(saved.indexOf(entry),1);
+          if(current.url===entry.url)select(preset);
+          forget(entry.url);persist();buildTree();
+        };
+        row.append(change,remove);
+      }
+      nodes.set(entry.url,{row,button,group,signal});
+      branch.append(row,group);tree.append(branch);render(entry);
+    }
+    summary();
+  }
+  function forget(url:string){
+    expanded.delete(url);jobs.get(url)?.abort();statuses.delete(url);
+  }
   function stop(){
-    discovering=false;epoch++;clearTimeout(timer);
+    active=false;clearInterval(timer);
+    for(const job of jobs.values())job.abort();
+    jobs.clear();
+  }
+  function refresh(){
+    for(const entry of hosts())check(entry,true);
+  }
+  async function directoryFromSite(){
+    if(loaded||location.protocol==='file:')return;
+    loaded=true;
+    try{
+      const res=await fetch('./servers.json',{credentials:'omit',signal:AbortSignal.timeout(3500)});
+      if(!res.ok)return;
+      const data=await res.json();
+      if(!Array.isArray(data))return;
+      for(const item of data.slice(0,16)){
+        try{
+          const url=endpoint(item.url);
+          if(url.startsWith('wss:')&&typeof item.name==='string'&&item.name.trim())
+            directory.push({url,name:item.name.slice(0,40)});
+        }catch{}
+      }
+      if(active&&directory.length){
+        buildTree();
+        for(const item of directory)if(!statuses.has(item.url))check(item);
+      }
+    }catch{}
   }
   function browse(){
-    stop();
-    const request=epoch;
-    discovering=true;
-    const box=el('room-list');
-    const listed=el<HTMLInputElement>('listed');
-    let lastListing='';
-    function render(s:Status){
-      const fingerprint=JSON.stringify([s.state,s.rooms]);
-      if(fingerprint===lastListing)return;
-      lastListing=fingerprint;
-      box.replaceChildren();
-      listed.disabled=!s.rooms;
-      if(!s.rooms){listed.checked=false;el('room-name').hidden=true;}
-      if(!s.rooms?.length){
-        const p=document.createElement('p');
-        p.textContent=s.rooms?'暂时没有空位，可创建公开房间。':s.state==='bad'?'连接失败，请检查服务器地址或稍后刷新。':'此服务器未提供公开列表，可使用邀请码。';
-        box.append(p);return;
-      }
-      for(const r of s.rooms){
-        const button=document.createElement('button');
-        button.className='open-room';
-        button.textContent=r.name.slice(0,24)||'房间 '+r.code;
-        const action=document.createElement('span');
-        action.textContent='1 / 2　加入 ›';button.append(action);
-        button.onclick=()=>onJoin(r.code);box.append(button);
-      }
-    }
-    function refresh(){
-      if(!discovering||epoch!==request)return;
-      if(document.hidden){timer=setTimeout(refresh,5000);return;}
-      probe(current.url,s=>{
-        if(!discovering||epoch!==request)return;
-        statuses.set(current.url,s);show();render(s);
-        timer=setTimeout(refresh,5000);
-      },true);
-    }
-    listed.disabled=true;
-    box.textContent='正在查找公开房间…';
-    refresh();
+    stop();active=true;
+    statuses.clear();
+    if(!nodes.size)buildTree();
+    else for(const entry of hosts())render(entry);
+    summary();refresh();
+    timer=setInterval(()=>{
+      for(const entry of hosts())if(expanded.has(entry.url))check(entry);
+    },5000);
+    void directoryFromSite();
   }
-  function check(url:string){
-    if(statuses.get(url)?.text==='检测中…')return;
-    function update(s:Status){
-      statuses.set(url,s);
-      if(current.url===url)paint(el('current-status'),url);
-      document.querySelectorAll<HTMLElement>('.choose-host .signal').forEach(node=>{
-        if(node.dataset.url===url)paint(node,url);
-      });
-    }
-    update({state:'pending',text:'检测中…'});
-    probe(url,update);
-  }
-  function select(entry:Entry,remember:boolean){
-    if(entry.url!==current.url)room.value='';
-    el<HTMLInputElement>('listed').checked=false;
-    el('room-name').hidden=true;
-    current=entry;
-    dialog.close();show();onSelect();
-    notice('双方请选择同一台服务器，每房 2 人。');
-    if(remember)persist();
+  function open(){
+    notice(location.protocol==='file:'?'联机请打开部署后的网页，本地文件仅支持单人和双人。':'');
     browse();
   }
   let editing:Entry|undefined,direct=false;
   function edit(item?:Entry,temp=false){
     editing=item;direct=temp;
-    el('browser-list').hidden=true;form.hidden=false;
     el('browser-title').textContent=temp?'直接连接':item?'编辑服务器':'添加服务器';
     el('confirm-server').textContent=temp?'连接':'保存并选用';
     el('name-label').hidden=temp;
     el('address-error').textContent='';
     name.value=item?.name??'';
     address.value=item?.url??'';
-    (temp?address:name).focus();
+    dialog.showModal();(temp?address:name).focus();
   }
   form.onsubmit=e=>{
     e.preventDefault();
     try{
       const url=endpoint(address.value);
-      const entry={url,name:name.value.trim()||new URL(url).host};
-      const existing=[preset,...saved].find(s=>s.url===url);
-      if(direct){select(existing??{url,name:'临时服务器'},false);return;}
-      if(existing&&existing!==editing)throw Error('列表中已有该地址。');
-      if(editing)saved.splice(saved.indexOf(editing),1,entry);
-      else if(saved.length<30)saved.push(entry);
-      else throw Error('最多收藏 30 台服务器。');
-      select(entry,true);
+      const existing=hosts().find(s=>s.url===url);
+      let entry={url,name:name.value.trim()||new URL(url).host};
+      if(direct){
+        if(existing)entry=existing;
+        else{
+          if(temporary)forget(temporary.url);
+          temporary=entry={url,name:'临时服务器'};
+        }
+      }else{
+        if(existing&&existing!==editing&&existing!==temporary)throw Error('列表中已有该地址。');
+        if(editing){
+          if(editing.url!==url)forget(editing.url);
+          saved.splice(saved.indexOf(editing),1,entry);
+        }else if(saved.length<30)saved.push(entry);
+        else throw Error('最多收藏 30 台服务器。');
+        if(temporary?.url===url)temporary=undefined;
+      }
+      dialog.close();select(entry);expanded.add(url);buildTree();
+      if(!active)browse();else check(entry,true);
+      nodes.get(url)?.button.scrollIntoView({block:'nearest'});
     }catch(err){el('address-error').textContent=err instanceof TypeError?'地址格式有误。':(err as Error).message;}
   };
-  function list(){
-    el('browser-title').textContent='选择服务器';
-    el('browser-list').hidden=false;form.hidden=true;
-    const box=el('saved-servers');
-    box.replaceChildren();
-    for(const item of hosts()){
-      const row=document.createElement('div');
-      row.className='server-item'+(item.url===current.url?' selected':'');
-      const button=document.createElement('button');
-      button.className='choose-host';
-      button.innerHTML='<span class="endpoint"><b></b><span></span></span><span class="signal"></span>';
-      button.querySelector('b')!.textContent=item.name;
-      button.querySelector('.endpoint span')!.textContent=new URL(item.url).host;
-      const signal=button.querySelector<HTMLElement>('.signal')!;
-      signal.dataset.url=item.url;paint(signal,item.url);
-      button.onclick=()=>select(item,true);
-      row.append(button);
-      if(saved.includes(item)){
-        const change=document.createElement('button'),remove=document.createElement('button');
-        change.className=remove.className='quiet';
-        change.textContent='编辑';remove.textContent='删除';
-        change.onclick=()=>edit(item);
-        remove.onclick=()=>{
-          if(!confirm('从收藏删除“'+item.name+'”？'))return;
-          saved.splice(saved.indexOf(item),1);
-          if(current.url===item.url){current=preset;room.value='';show();}
-          persist();list();
-        };
-        row.append(change,remove);
-      }
-      box.append(row);
-    }
-  }
-  // The site operator can publish a small same-origin directory alongside the client.
-  const directory:Entry[]=[];
-  let loaded=false;
-  async function open(){
-    stop();list();dialog.showModal();
-    if(location.protocol==='file:'){
-      el('browser-title').textContent='请从网站打开多人游戏';
-      return;
-    }
-    if(!loaded){
-      try{
-        const result=await fetch('./servers.json',{credentials:'omit',signal:AbortSignal.timeout(3500)});
-        if(result.ok){
-          const data=await result.json();
-          if(Array.isArray(data))for(const item of data.slice(0,16)){
-            try{
-              const url=endpoint(item.url);
-              if(url.startsWith('wss:')&&typeof item.name==='string'&&![preset,...directory].some(s=>s.url===url))
-                directory.push({url,name:item.name.slice(0,40)});
-            }catch{}
-          }
-        }
-      }catch{}
-      loaded=true;
-      if(dialog.open&&form.hidden&&directory.length)list();
-    }
-    if(dialog.open)el('refresh-servers').click();
-  }
-  dialog.oncancel=e=>{if(!form.hidden){e.preventDefault();list();}};
-  el('close-servers').onclick=()=>{if(form.hidden)dialog.close();else list();};
   el('add-server').onclick=()=>edit();
   el('quick-connect').onclick=()=>edit(undefined,true);
-  el('cancel-edit').onclick=list;
-  el('test-server').onclick=browse;
-  el('refresh-servers').onclick=()=>hosts().forEach(s=>check(s.url));
+  el('cancel-edit').onclick=()=>dialog.close();
+  el('refresh-servers').onclick=()=>active?refresh():browse();
   const params=new URLSearchParams(location.hash.slice(1));
   if(params.has('server')){
     onSelect();
-    el('room-list').textContent='点击刷新查看公开房间。';
-    el<HTMLInputElement>('listed').disabled=true;
     try{
       const url=endpoint(params.get('server')!);
       const code=(params.get('room')??'').toUpperCase();
       if(!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(code))throw Error();
-      current=[preset,...saved].find(s=>s.url===url)??{url,name:'受邀服务器'};
-      room.value=code;
-      notice('请核对服务器地址，确认可信后点击「加入」。');
+      current=hosts().find(s=>s.url===url)??(temporary={url,name:'受邀服务器'});
+      expanded.clear();expanded.add(url);room.value=code;
+      notice('请核对服务器地址，确认可信后点击「凭码加入」。');
     }catch{notice('邀请链接无效，请向房主索取新链接。');}
+    // An invitation never initiates network traffic on its own.
+    buildTree();
   }
   show();
   return {

@@ -109,9 +109,9 @@ const servers=serverPicker(status,()=>setView('rooms'),code=>{
   $<HTMLInputElement>('#room-code').value=code;openRoom(false);
 });
 function lobbyButtons(){
-  $('#change-server').hidden=!!link;
+  $('#browser-list').hidden=!!link;
+  $('#room-panel').dataset.waiting=String(!!link);
   $('#room-actions').hidden=!!link;
-  $('#test-server').hidden=!!link;
   $('#current-status').hidden=!!link;
   $('#room-code').toggleAttribute('disabled',!!link);
   $('#invite-link').hidden=true;
@@ -201,7 +201,7 @@ window.addEventListener('keydown',e=>{
     else if(view==='pausedSettings'||view==='settings')done();
     else if(view==='rooms'){
       if(link){exitRoom();return;}
-      chooseServer();
+      closeBrowser();
     }
     return;
   }
@@ -239,8 +239,8 @@ function selectMode(mode:OfflineMode){
   hint(mode==='solo'?'方向键移动　M 开火　Esc 菜单':'薄荷 '+layouts[0].map(fmt).join(' ')+'　·　珊瑚 '+layouts[1].map(fmt).join(' ')+'　·　Esc 菜单');
 }
 function chooseServer(){
-  setView('home');
-  void servers.open();
+  setView('rooms');
+  servers.open();
 }
 function exitRoom(){
   const old=link;leaveOnline();old?.close();status('已退出房间。');
@@ -249,7 +249,8 @@ function done(){setView(view==='pausedSettings'?'pause':'home');}
 $('#solo-mode').onclick=()=>selectMode('solo');
 $('#local-mode').onclick=()=>selectMode('local');
 $('#room-toggle').onclick=chooseServer;
-$('#change-server').onclick=chooseServer;
+function closeBrowser(){servers.stop();setView('home');$('#room-toggle').focus();}
+$('#close-servers').onclick=closeBrowser;
 $('#listed').onchange=()=>$('#room-name').hidden=!$<HTMLInputElement>('#listed').checked;
 $('#options').onclick=()=>setView('settings');
 $('#pause-options').onclick=()=>setView('pausedSettings');
