@@ -2,10 +2,10 @@ import { createServer } from 'node:http';
 import { randomInt, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer, WebSocket } from 'ws';
-import { CFG, DT, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
-import { fittedMaze } from '../packages/core/src/maze.ts';
+import { CFG, DT, MAX_ROOM_PLAYERS, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
+import { fittedMaze, openSpawn } from '../packages/core/src/maze.ts';
 
-const V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const MAX_PLAYERS=40, V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
@@ -24,48 +24,87 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
     const origin=req.headers.origin;
     if(req.url!=='/ws'||origin!==pagesOrigin){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
     // Allow a few short status queries even when all player seats are taken.
-    if(sessions.size>=48){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
+    if(sessions.size>=MAX_PLAYERS+8){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
   });
-  const send=(ws,m)=>{
+  const sendFrame=(ws,frame)=>{
     if(ws?.readyState!==WebSocket.OPEN)return;
     if(ws.bufferedAmount>256*1024){ws.close(1013,'Slow connection');return;}
-    ws.send(JSON.stringify({v:V,...m}));
+    ws.send(frame);
   };
+  const send=(ws,m)=>sendFrame(ws,JSON.stringify({v:V,...m}));
   const sendAll=(r,m)=>{for(const s of r.seats)if(s)send(s.ws,m);};
-  const waiting=r=>sendAll(r,{type:'waiting'});
+  const count=r=>r.seats.filter(Boolean).length;
+  const online=()=>Array.from(sessions.values()).filter(s=>s.room).length;
+  const waiting=r=>sendAll(r,{type:'waiting',players:count(r),capacity:r.seats.length});
+  // A seat is stable across rounds. Empty seats never get a live tank.
+  const roster=r=>sendAll(r,{type:'roster',players:r.seats.map((p,i)=>p&&{
+    nick:p.nick,playing:r.playing.has(i)
+  })});
   const state=r=>{
     const {map,...live}=r.game;
     const common={type:'state',round:r.round,ready:r.ready.size,ack:r.seats.map(s=>s?.input.seq??-1)};
     const data={...live,events:r.events};
+    // All clients share a snapshot. Serialize at most once per map variant.
+    let full,compact;
     for(const s of r.seats){
       if(!s)continue;
       const needsMap=!s.compact||s.mapRound!==r.round;
-      send(s.ws,{...common,game:needsMap?{...data,map}:data});
+      if(needsMap)sendFrame(s.ws,full??=JSON.stringify({v:V,...common,game:{...data,map}}));
+      else sendFrame(s.ws,compact??=JSON.stringify({v:V,...common,game:data}));
       s.mapRound=r.round;
     }
     r.events=[];
   };
   function start(r){
-    const map=selectMap(seed(),r.game?.map);
+    const map=selectMap(seed(),r.game?.map,1.65,r.seats.length);
     r.nextRoundAt=null;
     r.game=r.game?newClassicRound(map,r.game):newGame(map,r.score);r.events=[];r.round++;r.ready.clear();
-    for(const s of r.seats)if(s)s.input=zero();
-    state(r);
+    r.playing.clear();r.locked=false;
+    r.game.stats=r.stats;
+    r.seats.forEach((p,i)=>{
+      if(p){p.input=zero();r.playing.add(i);r.stats[i]??={kills:0,deaths:0};}
+      else r.game.tanks[i].alive=false;
+    });
+    roster(r);state(r);
   }
-  function enter(s,r,seat,compact){
-    r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();s.compact=compact;s.mapRound=-1;
-    send(s.ws,{type:'joined',code:r.code,seat});
-    if(r.seats.every(Boolean))start(r);
-    else waiting(r);
+  function enter(s,r,seat,m){
+    r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();s.compact=m.compact===true;s.mapRound=-1;
+    s.nick=typeof m.nick==='string'?Array.from(m.nick.replace(/[\p{C}]/gu,'').trim()).slice(0,12).join(''):'';
+    send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length});
+    if(!r.game){
+      if(count(r)>=2)start(r);
+      else waiting(r);
+      return;
+    }
+    const g=r.game;
+    if(!r.locked&&g.result===null&&g.settleAt===null){
+      const spot=openSpawn(g.map,[...g.tanks.filter(t=>t.alive),...g.balls,...g.arsenal.mines]);
+      if(spot){
+        Object.assign(g.tanks[seat],spot,{alive:true});
+        r.playing.add(seat);r.stats[seat]={kills:0,deaths:0};
+      }
+    }
+    r.ready.clear();roster(r);state(r);
   }
   function leave(s){
     const r=s.room;
     if(!r)return;
-    r.seats[s.seat]=null;s.room=null;s.input=zero();
-    r.game=null;r.events=[];r.nextRoundAt=null;r.ready.clear();
-    if(r.seats.every(p=>!p))rooms.delete(r.code);
-    else {for(const p of r.seats)if(p)p.input=zero(); waiting(r);}
+    const i=s.seat;
+    r.seats[i]=null;s.room=null;s.input=zero();r.ready.clear();
+    r.score[i]=0;r.stats[i]=null;
+    if(!count(r)){rooms.delete(r.code);return;}
+    if(count(r)<2){
+      r.game=null;r.events=[];r.nextRoundAt=null;
+      for(const p of r.seats)if(p)p.input=zero();
+      waiting(r);return;
+    }
+    if(r.playing.delete(i)){
+      r.locked=true;
+      r.game.tanks[i].alive=false;
+    }
+    r.game.score[i]=0;
+    roster(r);state(r);
   }
   function uniqueCode(){
     let code;
@@ -82,26 +121,28 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
     if(!m||typeof m!=='object'||m.v!==V||typeof m.type!=='string')return fail(s,'invalid_message');
     switch(m.type){
       case 'ping': {
-        let players=0;
-        for(const session of sessions.values())if(session.room)players++;
-        const info={type:'pong',name,players,rooms:rooms.size,maxPlayers:40};
+        const players=online(),modern=Number.isInteger(m.maxSeats)&&m.maxSeats>2;
+        const info={type:'pong',name,players,rooms:rooms.size,maxPlayers:MAX_PLAYERS};
         if(m.list===true){
           info.discovery=discovery;
-          info.openRooms=discovery?Array.from(rooms.values())
-            .filter(r=>r.listed&&r.seats.some(p=>!p))
-            .map(r=>({code:r.code,name:r.name})):[];
+          info.maxSeats=MAX_ROOM_PLAYERS;
+          info.openRooms=discovery&&players<MAX_PLAYERS?Array.from(rooms.values())
+            .filter(r=>r.listed&&(r.seats.length===2||modern&&m.maxSeats>=r.seats.length)&&r.seats.some(p=>!p))
+            .map(r=>({code:r.code,name:r.name,...(modern?{players:count(r),capacity:r.seats.length}:{})})):[];
         }
         send(s.ws,info);
         return;
       }
       case 'create': {
         if(s.room)return fail(s,'already_in_room');
-        if(rooms.size>=20)return fail(s,'server_full');
+        if(rooms.size>=20||online()>=MAX_PLAYERS)return fail(s,'server_full');
+        const capacity=m.capacity??2;
+        if(!Number.isInteger(capacity)||capacity<2||capacity>MAX_ROOM_PLAYERS)return fail(s,'invalid_message');
         const code=uniqueCode(),r={code,
           listed:discovery&&m.listed===true,
           name:typeof m.name==='string'?m.name.replace(/[\p{C}]/gu,'').trim().slice(0,24):'',
-          seats:[null,null],ready:new Set(),round:0,score:[0,0],game:null,events:[],nextRoundAt:null};
-        rooms.set(code,r);enter(s,r,0,m.compact===true);return;
+          seats:Array(capacity).fill(null),stats:Array(capacity).fill(null),playing:new Set(),ready:new Set(),round:0,score:Array(capacity).fill(0),game:null,events:[],nextRoundAt:null};
+        rooms.set(code,r);enter(s,r,0,m);return;
       }
       case 'join': {
         if(s.room)return fail(s,'already_in_room');
@@ -110,10 +151,12 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
         if(!r)return fail(s,'missing_room');
         const slot=r.seats.findIndex(p=>!p);
         if(slot===-1)return fail(s,'room_full');
-        enter(s,r,slot,m.compact===true);return;
+        if(online()>=MAX_PLAYERS)return fail(s,'server_full');
+        if(r.seats.length>2&&(!Number.isInteger(m.maxSeats)||m.maxSeats<r.seats.length))return fail(s,'invalid_message');
+        enter(s,r,slot,m);return;
       }
       case 'input': {
-        if(!s.room?.game)return;
+        if(!s.room?.game||!s.room.game.tanks[s.seat].alive)return;
         if(!Number.isSafeInteger(m.seq)||m.seq<0||![-1,0,.375,1].includes(m.throttle)||![-1,0,1].includes(m.turn)||typeof m.fire!=='boolean')
           return fail(s,'invalid_input');
         if(m.seq<=s.input.seq)return;
@@ -121,8 +164,9 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
       }
       case 'ready': {
         if(!s.room?.game||s.room.game.settleAt!==null)return;
+        if(s.room.ready.has(s.seat))return;
         s.room.ready.add(s.seat);
-        if(s.room.ready.size===2)start(s.room);
+        if(s.room.ready.size===count(s.room))start(s.room);
         else state(s.room);
         return;
       }
@@ -148,6 +192,7 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
       if(old===null){
         tick(r.game,r.seats.map(s=>s&&at-s.input.at<=500?s.input:idle));
         r.events.push(...r.game.events);
+        if(!r.locked&&r.game.tanks.some(t=>r.playing.has(t.id)&&!t.alive))r.locked=true;
         if(r.game.result!==null){r.score=[...r.game.score];r.nextRoundAt=ticks+CFG.roundPauseTicks;}
       }
       if(oldSettleAt===null&&r.game.settleAt!==null)r.ready.clear();

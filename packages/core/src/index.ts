@@ -6,14 +6,16 @@ import {beginEquipmentTick,collectEquipment,explodeFrag,HOMING_SUBSTEPS,homingAi
 export type V = {x:number;y:number};
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Spawn = V & {angle:number;turret?:TurretMode};
-export type MapData = {width:number;height:number;cell:number;walls:Rect[];spawns:[Spawn,Spawn];classic?:boolean;playableCells?:number[]};
+export type MapData = {width:number;height:number;cell:number;walls:Rect[];spawns:Spawn[];classic?:boolean;playableCells?:number[]};
 export type Input = {throttle:number;turn:number;fire:boolean};
 export type Tank = Spawn & {id:number;alive:boolean;triggerReleased:boolean;equipment:Equipment|null};
 export type Ball = V & {vx:number;vy:number;owner:number;life:number;armed:boolean;kind?:Projectile;spawned?:number;homeFrame?:number;homeTarget?:number;homePoint?:V;controlAngle?:number;classicAge?:number;uid?:number;renderBend?:V};
 export type SoundCue='cannon'|'laser'|'frag'|'gatling'|'gatlingUp'|'gatlingDown'|'homing'|'homeLock'|'deathCharge'|'deathRay'|'mineArm'|'mineLand'|'mineFuse'|'pickup'|'crate'|'blast'|'hit'|'remote'|'bounceA'|'bounceB';
 export type GameEvent = {kind:'fire'|'bounce'|'hit'|'round'|'pickup'|'blast'|'skid'|'sound';x?:number;y?:number;player?:number;owner?:number;sound?:SoundCue};
-export type Game = {tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;settleAt:number|null;arsenal:Arsenal;score:[number,number]};
+export type PlayerStats={kills:number;deaths:number};
+export type Game = {stats:(PlayerStats|null)[];tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;settleAt:number|null;arsenal:Arsenal;score:number[]};
 export const HZ = 60, DT = 1/HZ;
+export const MAX_ROOM_PLAYERS=16, FFA_TICKS=90*HZ;
 // Classic Flash v4.03 uses a 25 fps root timeline and expresses linear speeds
 // relative to a 50-unit cell. Convert once to the current 76-unit play grid.
 export const CELL = 76, REFERENCE_FPS = 25;
@@ -29,7 +31,7 @@ export const idle:Input={throttle:0,turn:0,fire:false};
 const EPS=1e-8, PAD=1e-5;
 const clamp=(x:number,l:number,h:number)=>Math.min(h,Math.max(l,x));
 const dot=(a:V,b:V)=>a.x*b.x+a.y*b.y;
-export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:number[][],spawns:[Spawn,Spawn],c=CELL,classicScale?:number):MapData {
+export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:number[][],spawns:Spawn[],c=CELL,classicScale?:number):MapData {
   const w=cols*c,h=rows*c,t=classicScale?2*Math.max(1,Math.floor(classicScale/16))*c/classicScale:2*Math.max(1,Math.floor(c/16));
   const inset=classicScale?t/2:0;
   return {width:w,height:h,cell:c,spawns,walls:[
@@ -40,11 +42,11 @@ export function makeMap(cols:number,rows:number,vertical:number[][],horizontal:n
   ]};
 }
 export const DEMO=makeMap(8,6,[[2,0,2],[4,1,2],[6,0,2],[1,3,2],[3,4,2],[5,4,2],[7,3,2]],[[2,2,1],[5,2,1],[1,3,2],[5,3,2],[3,4,1]], [{x:38,y:38,angle:0},{x:570,y:418,angle:Math.PI}]);
-export function newGame(map=DEMO,score:[number,number]=[0,0],solo=false):Game{
-  return {tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true,equipment:null})),balls:[],events:[],result:null,settleAt:null,arsenal:newArsenal((map as {seed?:number}).seed,solo),score:[...score]};
+export function newGame(map=DEMO,score:number[]=[0,0],solo=false,stats:Game['stats']=[]):Game{
+  return {stats:map.spawns.map((_,i)=>(stats[i]?{...stats[i]}:{kills:0,deaths:0})),tick:0,map,tanks:map.spawns.map((p,id)=>({...p,id,alive:true,triggerReleased:true,equipment:null})),balls:[],events:[],result:null,settleAt:null,arsenal:newArsenal((map as {seed?:number}).seed,solo),score:map.spawns.map((_,i)=>score[i]??0)};
 }
 export function newClassicRound(map:MapData,previous:Game,solo=false){
-  const next=newGame(map,previous.score,solo);
+  const next=newGame(map,previous.score,solo,previous.stats);
   if(map.classic&&previous.map.classic)next.arsenal.nextCrate=Math.max(1,previous.arsenal.nextCrate-previous.tick);
   return next;
 }
@@ -145,7 +147,7 @@ export function stepProjectile(g:Game,b:Ball,inputs:readonly Input[],targets:Tan
   }
   return null;
 }
-export function driveTank(p:Spawn,cmd:Input,map:MapData,other?:Spawn,referenceFrame=false):Spawn{
+export function driveTank(p:Spawn,cmd:Input,map:MapData,other?:Spawn|Spawn[],referenceFrame=false):Spawn{
   const dt=referenceFrame?1/REFERENCE_FPS:DT;
   const rotation=clamp(cmd.turn,-1,1)*CFG.turn*dt;
   const thrust=clamp(cmd.throttle,-1,1),travel=thrust*(thrust>=0?CFG.speed:CFG.reverse)*dt;
@@ -159,11 +161,12 @@ export function tick(g:Game,inputs:readonly Input[]){
   beginEquipmentTick(g);
   const frame=g.map.classic&&flashStep(g.tick);
   // Alternate precedence for tank contact, while hits resolve from the same post-motion state.
-  for(const i of (g.tick%2?[0,1]:[1,0])){
+  for(let k=0;k<g.tanks.length;k++){
+    const i=(g.tick-1+k)%g.tanks.length;
     const p=g.tanks[i], cmd=inputs[i]??idle;
     if(!p.alive||immobilized(g,p)||g.map.classic&&!frame)continue;
     if(g.map.classic)syncTurret(g,p);
-    const other=!g.map.classic&&g.tanks[1-i].alive?g.tanks[1-i]:undefined;
+    const other=g.map.classic?undefined:g.tanks.filter(t=>t.alive&&t!==p);
     const pose=driveTank(p,cmd,g.map,other,!!frame);
     if(g.tick%3===0&&cmd.throttle){
       const want=Math.abs(cmd.throttle)*(cmd.throttle>0?CFG.speed:CFG.reverse)*(frame?1/REFERENCE_FPS:DT);
@@ -194,10 +197,24 @@ export function tick(g:Game,inputs:readonly Input[]){
   });
   for(const b of detonated)explodeFrag(g,b);
   for(const t of g.tanks)syncTurret(g,t);
-  if(killed.size)g.settleAt=g.tick+CFG.lastStandTicks;
-  for(const i of killed)g.tanks[i].alive=false;
+  // Multiple rays or projectiles can hit the same tank on one tick.
+  // Only the first lethal hit counts. A disconnected owner's slot is null.
+  for(const i of killed){
+    g.tanks[i].alive=false;
+    const victim=g.stats[i];
+    if(victim)victim.deaths++;
+    const owner=g.events.find(e=>e.kind==='hit'&&e.player===i)?.owner;
+    if(owner!==undefined&&owner!==i){
+      const attacker=g.stats[owner];
+      if(attacker)attacker.kills++;
+    }
+  }
   const alive=g.tanks.filter(p=>p.alive);
-  if(alive.length<=1&&g.settleAt===null)g.settleAt=g.tick+CFG.lastStandTicks;
+  if(alive.length>1){
+    if(g.tanks.length>2&&g.tick>=FFA_TICKS){g.result='draw';g.events.push({kind:'round'});}
+    return;
+  }
+  if(killed.size||g.settleAt===null)g.settleAt=g.tick+CFG.lastStandTicks;
   // Classic resets the countdown on every destruction. No points are awarded
   // until the 3-second freeze point, including a double knockout.
   if(g.settleAt!==null&&g.tick>=g.settleAt){

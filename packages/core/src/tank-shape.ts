@@ -149,10 +149,10 @@ function turnWithClearance(p:Spawn,amount:number,wallShapes:Box[],obstacles:Box[
   }
   return best;
 }
-export function driveShape(p:Spawn,amount:number,travel:number,walls:Rect[],other?:Spawn):Spawn{
+export function driveShape(p:Spawn,amount:number,travel:number,walls:Rect[],other?:Spawn|Spawn[]):Spawn{
   if(!amount&&!travel)return p;
   const wallShapes=nearWalls(p,walls,{x:0,y:0},Math.abs(travel)+1).map(wallBox);
-  const obstacles=[...wallShapes,...(other?parts(other):[])];
+  const obstacles=[...wallShapes,...(Array.isArray(other)?other.flatMap(parts):other?parts(other):[])];
   const step=(q:Spawn,distance:number,slide:boolean)=>translate(q,{x:Math.cos(q.angle)*distance,y:Math.sin(q.angle)*distance},obstacles,slide);
   const angle=safeAngle(p,amount,obstacles);
   // Flash advances after each of five rotations per 40 ms. The geometric

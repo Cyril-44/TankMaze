@@ -1,12 +1,14 @@
-import type {Game,Input,MapData} from '../../packages/core/src/index';
+import {MAX_ROOM_PLAYERS,type Game,type Input,type MapData} from '../../packages/core/src/index';
+export type Roster=({nick:string;playing:boolean}|null)[];
 export type HostMessage =
-  | {v:1;type:'joined';code:string;seat:0|1}
-  | {v:1;type:'waiting'}
+  | {v:1;type:'joined';code:string;seat:number;capacity?:number}
+  | {v:1;type:'waiting';capacity?:number}
+  | {v:1;type:'roster';players:Roster}
   | {v:1;type:'state';game:Game;round:number;ready:number}
   | {v:1;type:'error';reason:string};
 type WireState={v:1;type:'state';game:Omit<Game,'map'>&{map?:MapData};round:number;ready:number};
 type WireMessage=Exclude<HostMessage,{type:'state'}>|WireState;
-type Lobby={type:'create';listed?:boolean;name?:string}|{type:'join';code:string};
+type Lobby=({type:'create';capacity:number;listed?:boolean;name?:string}|{type:'join';code:string})&{nick:string};
 export class RoomLink {
   private ws:WebSocket;
   private seq=0;
@@ -16,14 +18,17 @@ export class RoomLink {
     this.ws=new WebSocket(url);
     const timeout=setTimeout(()=>{this.ws.close();onClose();},8000);
     this.ws.addEventListener('close',()=>clearTimeout(timeout));
-    this.ws.addEventListener('open',()=>this.send({...action,compact:true}));
+    this.ws.addEventListener('open',()=>this.send({...action,maxSeats:MAX_ROOM_PLAYERS,compact:true}));
     this.ws.addEventListener('message',e=>{
       try{
         const m=JSON.parse(e.data) as WireMessage;
         if(m?.v!==1)return;
         if(m.type==='joined'){
-          if(!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(m.code)||![0,1].includes(m.seat))return;
+          if(!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(m.code)||!Number.isInteger(m.seat)||m.seat<0||m.seat>=MAX_ROOM_PLAYERS)return;
           clearTimeout(timeout);
+          if(action.type==='create'&&action.capacity!==(m.capacity??2)){
+            onMessage({v:1,type:'error',reason:'old_host'});return;
+          }
         }
         if(m.type==='state'){
           if(m.game.map){this.map=m.game.map;this.round=m.round;}
@@ -32,6 +37,9 @@ export class RoomLink {
         }else if(m.type==='joined'||m.type==='waiting'){
           this.map=null;this.round=-1;
           onMessage(m);
+        }else if(m.type==='roster'){
+          if(Array.isArray(m.players)&&m.players.length<=MAX_ROOM_PLAYERS&&
+            m.players.every(p=>p===null||typeof p.nick==='string'&&typeof p.playing==='boolean'))onMessage(m);
         }else if(m.type==='error')onMessage(m);
       }catch{}
     });

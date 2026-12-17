@@ -1,6 +1,7 @@
+import {MAX_ROOM_PLAYERS} from '../../packages/core/src/index';
 type Entry={name:string,url:string};
-type OpenRoom={name:string,code:string};
-type Status={rooms?:OpenRoom[],text:string,name?:string,state:'ok'|'bad'|'pending'};
+type OpenRoom={name:string,code:string,players?:number,capacity?:number};
+type Status={maxSeats?:number,rooms?:OpenRoom[],text:string,name?:string,state:'ok'|'bad'|'pending'};
 const key='tank-servers-v1';
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.querySelector('#'+id) as T;
 const local=location.protocol==='http:'&&['localhost','127.0.0.1'].includes(location.hostname);
@@ -35,7 +36,7 @@ function probe(url:string,done:(s:Status)=>void,signal:AbortSignal){
   const timer=setTimeout(()=>finish({state:'bad',text:'连接超时'}),5000);
   signal.addEventListener('abort',()=>finish(failed),{once:true});
   ws.onclose=ws.onerror=()=>finish(failed);
-  ws.onopen=()=>{start=performance.now();ws.send(JSON.stringify({v:1,type:'ping',list:true}));};
+  ws.onopen=()=>{start=performance.now();ws.send(JSON.stringify({v:1,type:'ping',list:true,maxSeats:MAX_ROOM_PLAYERS}));};
   ws.onmessage=e=>{
     try{
       const m=JSON.parse(e.data);
@@ -46,7 +47,7 @@ function probe(url:string,done:(s:Status)=>void,signal:AbortSignal){
       const ms=Math.max(1,Math.round(performance.now()-start));
       const rooms=m.discovery===true&&Array.isArray(m.openRooms)?m.openRooms.slice(0,20).filter((r:OpenRoom)=>
         r&&typeof r.name==='string'&&typeof r.code==='string'&&/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(r.code)):undefined;
-      finish({state:'ok',rooms,name:typeof m.name==='string'?m.name.slice(0,40):'',text:ms+' ms · '+m.players+'/'+m.maxPlayers+' 人 · '+m.rooms+' 房'});
+      finish({state:'ok',rooms,maxSeats:m.maxSeats??2,name:typeof m.name==='string'?m.name.slice(0,40):'',text:ms+' ms · '+m.players+'/'+m.maxPlayers+' 人 · '+m.rooms+' 房'});
     }catch{finish({state:'bad',text:'协议不兼容'});}
   };
 }
@@ -57,6 +58,15 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
   const room=el<HTMLInputElement>('room-code');
   const actions=el<HTMLDialogElement>('room-actions');
   const roomName=el<HTMLInputElement>('room-name');
+  const nick=el<HTMLInputElement>('nickname'),dialogNick=el<HTMLInputElement>('room-nick');
+  dialogNick.oninput=()=>{nick.value=dialogNick.value;};
+  const capacity=el<HTMLSelectElement>('capacity');
+  capacity.onchange=()=>{el('capacity-help').hidden=capacity.value==='2';};
+  for(let i=3;i<=MAX_ROOM_PLAYERS;i++){
+    const option=document.createElement('option');
+    option.value=String(i);option.textContent='混战 · 最多 '+i+' 人';
+    capacity.append(option);
+  }
   const saved:Entry[]=[];
   let current=preset;
   try{
@@ -121,7 +131,11 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
     el('action-host').textContent=entry.name+' · '+new URL(entry.url).host;
     el('create-form').hidden=!create;
     el('join-form').hidden=create;
-    room.value=code;
+    room.value=code;dialogNick.value=nick.value;
+    capacity.value='2';
+    capacity.disabled=statuses.get(entry.url)?.maxSeats===2;
+    el('capacity-help').hidden=!capacity.disabled;
+    el('capacity-help').textContent=capacity.disabled?'当前后端只支持双人房，升级后可开启多人混战。':'两人即可开战。有人出局后，新玩家下一回合上场。';
     el('code-error').textContent=code?'请核对上方服务器地址，确认可信后再加入。':'';
     listed.checked=false;roomName.hidden=true;roomName.value='';
     el('privacy-info').textContent=listed.disabled?'此服务器暂不支持公开房间，可创建私密房。':'仅凭邀请码或邀请链接加入。';
@@ -176,8 +190,9 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
     for(const r of s.rooms){
       const item=document.createElement('li'),join=document.createElement('button');
       join.className='open-room';
-      join.innerHTML='<svg viewBox="0 0 23 15" aria-hidden="true"><path fill="#16303b" d="M1 6h4V1h9v2h9v4h-7v1h3v5h-2v2H2v-2H0V8h1z"/><path fill="#ffcf70" d="M6 2h7v2h9v2h-9v1H6zM2 8h15v2H2z"/><path fill="#a9c8bf" d="M3 11h3v2H3zm5 0h3v2H8zm5 0h3v2h-3z"/></svg><b></b><span>1 / 2</span><strong>加入 ›</strong>';
+      join.innerHTML='<svg viewBox="0 0 23 15" aria-hidden="true"><path fill="#16303b" d="M1 6h4V1h9v2h9v4h-7v1h3v5h-2v2H2v-2H0V8h1z"/><path fill="#ffcf70" d="M6 2h7v2h9v2h-9v1H6zM2 8h15v2H2z"/><path fill="#a9c8bf" d="M3 11h3v2H3zm5 0h3v2H8zm5 0h3v2h-3z"/></svg><b></b><span></span><strong>加入 ›</strong>';
       join.querySelector('b')!.textContent=r.name.slice(0,24)||'房间 '+r.code;
+      join.querySelector('span')!.textContent=(r.players??1)+' / '+(r.capacity??2);
       join.onclick=()=>{select(entry);onJoin(r.code);};
       item.append(join);group.append(item);
     }

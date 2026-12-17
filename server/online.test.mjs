@@ -160,3 +160,97 @@ test('discovery is opt-in per room, hides full rooms, and can be disabled by ope
   }finally{await app.close();}
  }
 });
+
+test('16 seats: live joins, occupancy, input authority, spectators, refill and votes',async()=>{
+ const app=makeServer({pagesOrigin:'http://127.0.0.1:5173',autoTick:false});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ try{
+   const users=Array.from({length:17},()=>client(base)),host=users[0],extra=users[16];
+   await Promise.all(users.map(p=>p.open));
+   for(const capacity of [1,17,3.5,'8']){
+     host.send({type:'create',capacity});assert.equal((await host.wait(is('error'))).reason,'invalid_message');
+   }
+   host.send({type:'create',listed:true,capacity:16,nick:'  北\n风  ',compact:true});
+   const {code}=await host.wait(is('joined'));
+   const listing=async maxSeats=>{
+     extra.send({type:'ping',list:true,maxSeats});return (await extra.wait(is('pong'))).openRooms;
+   };
+   assert.deepEqual(await listing(2),[]);
+   assert.deepEqual(await listing(16),[{name:'',code,players:1,capacity:16}]);
+   extra.send({type:'join',code});assert.equal((await extra.wait(is('error'))).reason,'invalid_message');
+   for(let i=1;i<16;i++){
+     users[i].send({type:'join',maxSeats:16,code,nick:'用户'+i,compact:true});
+     assert.equal((await users[i].wait(is('joined'))).seat,i);
+   }
+   const full=await users[15].wait(is('roster'));
+   assert.ok(full.players.every(p=>p.playing));assert.equal(full.players[0].nick,'北风');
+   assert.deepEqual(await listing(16),[]);
+   extra.send({type:'join',code,maxSeats:16});assert.equal((await extra.wait(is('error'))).reason,'room_full');
+   const first=await users[15].wait(state(1));
+   assert.equal(first.game.tanks.filter(t=>t.alive).length,16);
+   assert.equal(new Set(first.game.tanks.map(t=>t.x+','+t.y)).size,16);
+   users[15].send(input(1,1,true));await pause();
+   for(let i=0;i<3;i++)app.step();
+   const moved=await host.wait(m=>state(1)(m)&&m.game.tick===3);
+   assert.equal(moved.ack[15],1);assert.ok(moved.game.balls.some(b=>b.owner===15));
+   assert.equal(moved.game.map,undefined);
+   await users[4].close();
+   await host.wait(m=>is('roster')(m)&&m.players.filter(Boolean).length===15&&!m.players[4]);
+   assert.deepEqual(await listing(16),[{name:'',code,players:15,capacity:16}]);
+   extra.send({type:'join',maxSeats:16,code,nick:'新手'});
+   assert.equal((await extra.wait(is('joined'))).seat,4);
+   assert.equal((await extra.wait(is('roster'))).players[4].playing,false);
+   const view=await extra.wait(state(1));
+   assert.equal(view.game.tanks[4].alive,false);assert.equal(view.game.score[4],0);
+   extra.send(input(1,1,true));
+   for(let i=0;i<16;i++)if(i!==4)users[i].send({type:'ready'});
+   const votes=await extra.wait(m=>state(1)(m)&&m.ready===15);
+   assert.equal(votes.ack[4],-1);extra.send({type:'ready'});
+   const next=await extra.wait(state(2));assert.ok(next.game.tanks.every(t=>t.alive));
+   assert.equal((await extra.wait(is('roster'))).players[4].playing,true);
+   assert.deepEqual(next,await host.wait(state(2)));
+ }finally{await app.close();}
+});
+
+test('FFA scores stay with connected players and cannot be inherited by replacements',async()=>{
+ const selectMap=()=>({...makeMap(5,4,[],[],[
+   {x:38,y:38,angle:0},{x:190,y:38,angle:0},{x:342,y:266,angle:0},{x:38,y:266,angle:0}
+ ]),classic:true,playableCells:Array.from({length:20},(_,i)=>i)});
+ const app=makeServer({pagesOrigin:'http://127.0.0.1:5173',autoTick:false,selectMap});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ try{
+   const [a,b,c,d,e]=Array.from({length:5},()=>client(base));
+   await Promise.all([a,b,c,d,e].map(p=>p.open));
+   a.send({type:'create',capacity:4});
+   const {code}=await a.wait(is('joined'));
+   const join=async p=>{p.send({type:'join',code,maxSeats:16});return p.wait(is('joined'));};
+   await join(b);await join(c);
+   a.send(input(1,0,true));await pause();
+   const advance=n=>{for(let i=0;i<n;i++)app.step();};
+   advance(90);
+   const hit=await b.wait(m=>state(1)(m)&&m.game.tick===90);
+   assert.deepEqual(hit.game.tanks.map(t=>t.alive),[true,false,true,false]);
+   assert.equal(hit.game.settleAt,null);
+   assert.deepEqual(hit.game.stats,[{kills:1,deaths:0},{kills:0,deaths:1},{kills:0,deaths:0},null]);
+   await join(d);assert.equal((await d.wait(is('roster'))).players[3].playing,false);
+   await c.close();await d.wait(m=>is('roster')(m)&&!m.players[2]);
+   advance(CFG.lastStandTicks+2);
+   const end=m=>state(1)(m)&&m.game.result===0;
+   const scored=await a.wait(end);
+   assert.deepEqual(scored.game.score,[1,0,0,0]);
+   assert.deepEqual(scored.game.score,(await d.wait(end)).game.score);
+   advance(CFG.roundPauseTicks);
+   const next=await d.wait(state(2));assert.equal(next.game.tanks[3].alive,true);
+   assert.deepEqual(next.game.score,[1,0,0,0]);
+   assert.deepEqual(next.game.stats,[{kills:1,deaths:0},{kills:0,deaths:1},null,{kills:0,deaths:0}]);
+   await a.close();await d.wait(m=>is('roster')(m)&&!m.players[0]);
+   assert.equal((await join(e)).seat,0);
+   const replacement=await e.wait(state(2));
+   assert.deepEqual(replacement.game.score,[0,0,0,0]);
+   assert.equal(replacement.game.stats[0],null);
+   b.send({type:'ready'});d.send({type:'ready'});e.send({type:'ready'});
+   assert.deepEqual((await e.wait(state(3))).game.stats[0],{kills:0,deaths:0});
+ }finally{await app.close();}
+});

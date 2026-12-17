@@ -1,9 +1,23 @@
-import {CELL,makeMap,type MapData} from './index.ts';
+import {CELL,makeMap,MAX_ROOM_PLAYERS,type MapData,type V} from './index.ts';
 
 type Edge={a:number;b:number;x:number;y:number;axis:'v'|'h'};
 
 export type SeededMaze=MapData & {seed:number};
-export function generateMaze(seed:number):SeededMaze{
+// Spread tanks across the connected part of the maze. Late arrivals also
+// keep their distance from live projectiles and mines.
+export function openSpawn(map:MapData,avoid:V[]){
+  const c=map.cell,cols=map.width/c;
+  let best=-1,spot={x:0,y:0};
+  for(const i of map.playableCells??[]){
+    const x=(i%cols+.5)*c,y=(Math.floor(i/cols)+.5)*c;
+    let gap=Infinity;
+    for(const p of avoid)gap=Math.min(gap,(p.x-x)**2+(p.y-y)**2);
+    if(gap>best){best=gap;spot={x,y};}
+  }
+  return best>=c*c*.5?spot:null;
+}
+export function generateMaze(seed:number,capacity=2):SeededMaze{
+  if(!Number.isInteger(capacity)||capacity<2||capacity>MAX_ROOM_PLAYERS)throw new RangeError('Invalid room capacity');
   let state=seed>>>0;
   const rand=()=>{
     state=(state+0x6D2B79F5)>>>0;
@@ -12,7 +26,9 @@ export function generateMaze(seed:number):SeededMaze{
     return ((v^(v>>>14))>>>0)/4294967296;
   };
   // Flash Classic's standard mode picks each dimension independently.
-  const COLS=4+Math.floor(rand()*9), ROWS=4+Math.floor(rand()*7), N=COLS*ROWS;
+  const cols=4+Math.floor(rand()*9),rows=4+Math.floor(rand()*7);
+  const COLS=capacity===2?cols:Math.max(cols,Math.ceil(Math.sqrt(capacity*11)));
+  const ROWS=capacity===2?rows:Math.max(rows,Math.ceil(COLS/1.7)),N=COLS*ROWS;
   // Classic chooses one of four wall directions at each grid junction.
   const edges:Edge[]=[];
   for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
@@ -34,31 +50,39 @@ export function generateMaze(seed:number):SeededMaze{
     for(let i=0;i<playableCells.length;i++)for(const j of links[playableCells[i]])if(!seen.has(j)){
       seen.add(j);playableCells.push(j);
     }
-    if(playableCells.length>=4)break;
+    if(playableCells.length>=(capacity===2?4:capacity*4))break;
   }
   const group=(axis:'v'|'h')=>walls.filter(e=>e.axis===axis)
     .sort((a,b)=>a.y-b.y||a.x-b.x).map(e=>[e.x,e.y,1]);
   const b=playableCells[1+Math.floor(rand()*(playableCells.length-1))];
   const spawn=(i:number)=>({x:(i%COLS+.5)*CELL,y:(Math.floor(i/COLS)+.5)*CELL,angle:Math.floor(rand()*36)*Math.PI/18});
-  return {...makeMap(COLS,ROWS,group('v'),group('h'),[spawn(a),spawn(b)],CELL,Math.min(692/(COLS+.125),400/(ROWS+.125))),seed:seed>>>0,classic:true,playableCells};
+  const map={...makeMap(COLS,ROWS,group('v'),group('h'),[spawn(a),spawn(b)],CELL,Math.min(692/(COLS+.125),400/(ROWS+.125))),seed:seed>>>0,classic:true,playableCells};
+  if(capacity>2){
+    map.spawns.length=1;
+    while(map.spawns.length<capacity){
+      const spot=openSpawn(map,map.spawns)!;
+      map.spawns.push({...spot,angle:Math.floor(rand()*36)*Math.PI/18});
+    }
+  }
+  return map;
 }
 export function layoutKey(map:MapData){
   return map.width+'x'+map.height+':'+map.walls.map(w=>[w.x,w.y,w.w,w.h].join(',')).join(';');
 }
-export function nextMaze(seed:number,previous?:MapData){
+export function nextMaze(seed:number,previous?:MapData,capacity=2){
   const key=previous?layoutKey(previous):null;
-  let map=generateMaze(seed);
-  while(layoutKey(map)===key)map=generateMaze(++seed);
+  let map=generateMaze(seed,capacity);
+  while(layoutKey(map)===key)map=generateMaze(++seed,capacity);
   return map;
 }
 
 // Keep the original maze generator and choose a layout close to the display ratio.
-export function fittedMaze(seed:number,previous?:MapData,ratio=1.65){
+export function fittedMaze(seed:number,previous?:MapData,ratio=1.65,capacity=2){
   const target=Math.max(.45,Math.min(2.8,ratio));
-  let best=nextMaze(seed,previous);
+  let best=nextMaze(seed,previous,capacity);
   const error=(m:MapData)=>Math.abs(Math.log((m.width/m.height)/target));
   for(let i=1;i<48&&error(best)>.065;i++){
-    const candidate=nextMaze((seed+i)>>>0,previous);
+    const candidate=nextMaze((seed+i)>>>0,previous,capacity);
     if(error(candidate)<error(best))best=candidate;
   }
   return best;
