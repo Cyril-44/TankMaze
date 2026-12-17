@@ -245,7 +245,7 @@ function sendLocalInput(now:number,force=false){
   // Send normalized actions, independent of each player's key bindings.
   const cmd=controls.read();
   const key=[cmd.throttle,cmd.turn,cmd.fire].join('/');
-  if(force||key!==lastInput||now-sendAt>=100){link.input(cmd);lastInput=key;sendAt=now;}
+  if(force||key!==lastInput||((cmd.throttle||cmd.turn||cmd.fire)&&now-sendAt>=150)){link.input(cmd);lastInput=key;sendAt=now;}
 }
 function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String(debug));$('#telemetry').hidden=!debug;}
 window.addEventListener('keydown',e=>{
@@ -399,6 +399,7 @@ class Arena extends Phaser.Scene{
   private floorSprite?:Phaser.GameObjects.Image;
   private floorKey='';
   private presentation=new ArenaPresentation();
+  private previews=new WeakMap<Game['tanks'][number],{tick:number;lines:ReturnType<typeof laserPreview>}>();
   private art!:Phaser.GameObjects.Graphics;
   private crateSprites:Phaser.GameObjects.Image[]=[];
   private logicalSize='';
@@ -549,7 +550,13 @@ class Arena extends Phaser.Scene{
     }
     for(const tank of g.tanks){
       if(mySeat!==null&&mySeat!==tank.id||mySeat===null&&offlineMode==='solo'&&tank.id===1)continue;
-      for(const {from,to,color} of laserPreview(g,tank)){
+      if(!tank.alive||tank.equipment?.kind!=='laser'||g.result!==null)continue;
+      let preview=this.previews.get(tank);
+      if(!preview||preview.tick!==g.tick){
+        preview={tick:g.tick,lines:laserPreview(g,tank)};
+        this.previews.set(tank,preview);
+      }
+      for(const {from,to,color} of preview.lines){
         const dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy);
         a.lineStyle(1.5,color,.62);
         for(let i=0;i<len;i+=11){
@@ -558,13 +565,28 @@ class Arena extends Phaser.Scene{
         }
       }
     }
-    for(const beam of g.arsenal.beams){
-      const death=beam.kind==='deathRay', opacity=Math.min(1,(beam.until-g.tick)/(death?33:12));
+    // A curved ray is stored as many collision segments. Draw a connected
+    // path per layer, retaining separate paths for different ages and owners.
+    const beams=g.arsenal.beams;
+    for(let i=0;i<beams.length;){
+      const beam=beams[i],death=beam.kind==='deathRay';
+      const opacity=Math.min(1,(beam.until-g.tick)/(death?33:12));
       const color=beam.owner===undefined?beam.color:colors[beam.owner];
       const width=death?deathRayRadius(g,beam)*2:2.8;
-      a.lineStyle(width*1.9,color,.32*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
-      a.lineStyle(width,color,.95*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
-      a.lineStyle(width*.41,0xffffff,.85*opacity).lineBetween(beam.from.x,beam.from.y,beam.to.x,beam.to.y);
+      let end=i+1;
+      while(end<beams.length){
+        const b=beams[end],prev=beams[end-1];
+        if(b.kind!==beam.kind||b.owner!==beam.owner||b.until!==beam.until||b.born!==beam.born||
+          b.from.x!==prev.to.x||b.from.y!==prev.to.y)break;
+        end++;
+      }
+      const stroke=(size:number,ink:number,alpha:number)=>{
+        a.lineStyle(size,ink,alpha*opacity).beginPath().moveTo(beam.from.x,beam.from.y);
+        for(let j=i;j<end;j++)a.lineTo(beams[j].to.x,beams[j].to.y);
+        a.strokePath();
+      };
+      stroke(width*1.9,color,.32);stroke(width,color,.95);stroke(width*.41,0xffffff,.85);
+      i=end;
     }
     for(const tank of g.tanks){
       if(!tank.alive)continue;
@@ -685,7 +707,11 @@ class Arena extends Phaser.Scene{
       }
     });
     sendLocalInput(performance.now());
-    if(debug)$('#telemetry').textContent='seed '+(gameState.map as {seed?:number}).seed+'  /  tick '+gameState.tick+'  /  '+gameState.balls.length+' 发  /  '+gameState.tanks.map(p=>p.x.toFixed(0)+','+p.y.toFixed(0)).join('  ·  ');
+    if(debug){
+      const details=link?link.diagnostics():'seed '+(gameState.map as {seed?:number}).seed;
+      const positions=gameState.tanks.filter(t=>!link||t.id===mySeat).map(t=>t.x.toFixed(0)+','+t.y.toFixed(0));
+      $('#telemetry').textContent=details+'  /  tick '+gameState.tick+'  /  '+gameState.balls.length+' 发  /  '+positions.join('  ·  ');
+    }
     this.draw();
   }
 }

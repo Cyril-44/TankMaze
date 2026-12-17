@@ -1,3 +1,5 @@
+import { PACKET_VERSION, PacketStream, decodeInputPacket } from '../packages/core/src/packets.ts';
+import { flashStep } from '../packages/core/src/classic-motion.ts';
 import { cleanChat, validRadio } from '../packages/core/src/comms.ts';
 import { createServer } from 'node:http';
 import { randomInt, randomBytes } from 'node:crypto';
@@ -42,14 +44,34 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
   const roster=r=>sendAll(r,{type:'roster',players:r.seats.map((p,i)=>p&&{
     nick:p.nick,playing:r.playing.has(i)
   })});
-  const state=r=>{
+  const flush=r=>{
+    const bytes=r.stream?.flush(r.game,r.round,r.ready.size);
+    if(bytes)for(const s of r.seats)if(s?.packets)sendFrame(s.ws,bytes);
+  };
+  // Roster changes alter seats outside tick(). Establish a fresh baseline.
+  const sync=r=>{
+    if(!r.seats.some(s=>s?.packets)){r.stream=null;return;}
+    r.stream??=new PacketStream();
+    const packet=r.stream.snapshot(r.game,r.round,r.ready.size);
+    let full,compact;
+    for(const s of r.seats)if(s?.packets){
+      if(s.mapRound===r.round){
+        compact??=JSON.stringify({...packet,game:{...packet.game,map:undefined}});
+        sendFrame(s.ws,compact);
+      }else sendFrame(s.ws,full??=JSON.stringify(packet));
+      s.mapRound=r.round;
+    }
+  };
+  const state=(r,reset=false)=>{
+    if(reset)sync(r);
+    if(!r.seats.some(s=>s&&!s.packets)){r.events=[];return;}
     const {map,...live}=r.game;
     const common={type:'state',round:r.round,ready:r.ready.size,ack:r.seats.map(s=>s?.input.seq??-1)};
     const data={...live,events:r.events};
     // All clients share a snapshot. Serialize at most once per map variant.
     let full,compact;
     for(const s of r.seats){
-      if(!s)continue;
+      if(!s||s.packets)continue;
       const needsMap=!s.compact||s.mapRound!==r.round;
       if(needsMap)sendFrame(s.ws,full??=JSON.stringify({v:V,...common,game:{...data,map}}));
       else sendFrame(s.ws,compact??=JSON.stringify({v:V,...common,game:data}));
@@ -61,19 +83,19 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
     const map=selectMap(seed(),r.game?.map,1.65,r.seats.length);
     r.nextRoundAt=null;
     r.game=r.game?newClassicRound(map,r.game):newGame(map,r.score);r.events=[];r.round++;r.ready.clear();
-    r.playing.clear();r.locked=false;
+    r.playing.clear();r.locked=false;r.stream=null;
     r.game.stats=r.stats;
     r.seats.forEach((p,i)=>{
       if(p){p.input=zero();r.playing.add(i);r.stats[i]??={kills:0,deaths:0};}
       else r.game.tanks[i].alive=false;
     });
-    roster(r);state(r);
+    roster(r);state(r,true);
   }
   function enter(s,r,seat,m){
     r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();s.compact=m.compact===true;s.mapRound=-1;
     s.nick=typeof m.nick==='string'?Array.from(m.nick.replace(/[\p{C}]/gu,'').trim()).slice(0,12).join(''):'';
-    s.chatTimes=[];
-    send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length,chat:true});
+    s.chatTimes=[];s.packets=m.packets===PACKET_VERSION;s.resyncAt=-Infinity;
+    send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length,chat:true,...(s.packets?{packets:PACKET_VERSION}:{})});
     if(!r.game){
       if(count(r)>=2)start(r);
       else waiting(r);
@@ -87,7 +109,7 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
         r.playing.add(seat);r.stats[seat]={kills:0,deaths:0};
       }
     }
-    r.ready.clear();roster(r);state(r);
+    r.ready.clear();roster(r);state(r,true);
   }
   function leave(s){
     const r=s.room;
@@ -106,7 +128,7 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
       r.game.tanks[i].alive=false;
     }
     r.game.score[i]=0;
-    roster(r);state(r);
+    roster(r);state(r,true);
   }
   function uniqueCode(){
     let code;
@@ -118,8 +140,11 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
     const at=now();
     if(at-s.rateAt>=1000){s.rateAt=at;s.rate=0;}
     if(++s.rate>180){s.ws.close(1008,'Message limit');return;}
-    if(binary)return fail(s,'invalid_message');
-    let m;try{m=JSON.parse(data.toString());}catch{return fail(s,'invalid_message');}
+    let m;
+    try{
+      if(binary&&!s.packets)return fail(s,'invalid_message');
+      m=binary?{v:V,...decodeInputPacket(data)}:JSON.parse(data.toString());
+    }catch{return fail(s,'invalid_message');}
     if(!m||typeof m!=='object'||m.v!==V||typeof m.type!=='string')return fail(s,'invalid_message');
     switch(m.type){
       case 'ping': {
@@ -173,6 +198,22 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
         sendAll(s.room,{type:m.type,seat:s.seat,...(radio?{id:m.id}:{text})});
         return;
       }
+      case 'resync': {
+        const r=s.room;
+        if(!s.packets||!r?.game||!r.stream)return;
+        // Repeated divergence (e.g. incompatible engines) falls back to v1.
+        // A peer cannot trigger unlimited full-room broadcasts.
+        if(at-s.resyncAt<3000){
+          s.packets=false;s.mapRound=-1;
+          if(!r.seats.some(p=>p?.packets))r.stream=null;
+          send(s.ws,{type:'state',round:r.round,ready:r.ready.size,game:{...r.game,events:[]}});
+          s.mapRound=r.round;
+        }else{
+          s.resyncAt=at;flush(r);
+          send(s.ws,r.stream.snapshot(r.game,r.round,r.ready.size));
+        }
+        return;
+      }
       case 'input': {
         if(!s.room?.game||!s.room.game.tanks[s.seat].alive)return;
         if(!Number.isSafeInteger(m.seq)||m.seq<0||![-1,0,.375,1].includes(m.throttle)||![-1,0,1].includes(m.turn)||typeof m.fire!=='boolean')
@@ -185,7 +226,7 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
         if(s.room.ready.has(s.seat))return;
         s.room.ready.add(s.seat);
         if(s.room.ready.size===count(s.room))start(s.room);
-        else state(s.room);
+        else {flush(s.room);state(s.room);}
         return;
       }
       default:return fail(s,'invalid_message');
@@ -208,13 +249,17 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
       if(r.nextRoundAt!==null&&ticks>=r.nextRoundAt){start(r);continue;}
       const old=r.game.result, oldSettleAt=r.game.settleAt, at=now();
       if(old===null){
-        tick(r.game,r.seats.map(s=>s&&at-s.input.at<=500?s.input:idle));
+        const inputs=r.seats.map(s=>s&&at-s.input.at<=500?s.input:idle);
+        tick(r.game,inputs);
+        r.stream?.record(inputs,r.game);
         r.events.push(...r.game.events);
         if(!r.locked&&r.game.tanks.some(t=>r.playing.has(t.id)&&!t.alive))r.locked=true;
         if(r.game.result!==null){r.score=[...r.game.score];r.nextRoundAt=ticks+CFG.roundPauseTicks;}
       }
       if(oldSettleAt===null&&r.game.settleAt!==null)r.ready.clear();
-      if(ticks%3===0||old!==r.game.result||oldSettleAt!==r.game.settleAt)state(r);
+      const transition=old!==r.game.result||oldSettleAt!==r.game.settleAt;
+      if(r.stream&&old===null&&(transition||r.stream.due(r.game,flashStep(r.game.tick))))flush(r);
+      if(ticks%3===0||transition)state(r);
     }
   }
   let last=now(), debt=0;

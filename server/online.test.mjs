@@ -6,7 +6,7 @@ import { makeServer } from './server.mjs';
 function client(base,origin='http://127.0.0.1:5173'){
   const ws=new WebSocket(base.replace('http:','ws:')+'/ws',{origin});
   const queue=[];
-  ws.on('message',x=>queue.push(JSON.parse(x)));
+  ws.on('message',(x,binary)=>queue.push(binary?x:JSON.parse(x)));
   const wait=async(predicate)=>{
     const until=Date.now()+2500;
     do{
@@ -289,5 +289,59 @@ test('room chat and radio use trusted seats, isolate rooms and limit bursts with
    now=5000;a.send({type:'chat',text:'恢复'});
    await b.wait(m=>is('chat')(m)&&m.text==='恢复');
    for(const p of [c,d])assert.equal(p.queue.some(m=>is('chat')(m)||is('radio')(m)),false);
+ }finally{await app.close();}
+});
+
+test('packet peers match legacy authority through joins, input expiry, votes, resync and fallback',async()=>{
+ const {PacketPlayer,encodeInputPacket,decodeStepPacket}=await import('../packages/core/src/packets.ts');
+ let now=0;
+ const selectMap=()=>({...makeMap(10,6,[],[],[
+   {x:114,y:114,angle:0},{x:570,y:342,angle:0},{x:38,y:418,angle:0},{x:722,y:38,angle:0}
+ ]),classic:true,playableCells:Array.from({length:60},(_,i)=>i)});
+ const app=makeServer({selectMap,pagesOrigin:'http://127.0.0.1:5173',autoTick:false,now:()=>now});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ const advance=n=>{for(let i=0;i<n;i++)app.step();};
+ try{
+   const [a,b,c]=Array.from({length:3},()=>client(base));
+   await Promise.all([a.open,b.open,c.open]);
+   a.send({type:'create',capacity:4,compact:true,packets:1});
+   const {code,packets}=await a.wait(is('joined'));assert.equal(packets,1);
+   b.send({type:'join',code,maxSeats:16});
+   let start=await a.wait(is('snapshot')),player=new PacketPlayer(start);
+   assert.deepEqual(start.game,(await b.wait(state(1))).game);
+   const binary=m=>Buffer.isBuffer(m);
+   a.ws.send(Uint8Array.of(1,255,0,0,0,1));
+   assert.equal((await a.wait(is('error'))).reason,'invalid_message');
+   a.ws.send(encodeInputPacket(7,input(7,1,true)));
+   a.ws.send(encodeInputPacket(6,input(6,0)));
+   await pause();advance(3);
+   const report=await b.wait(m=>state(1)(m)&&m.game.tick===3);
+   const frame=await a.wait(binary);assert.equal(frame.length,17);assert.equal(report.ack[0],7);
+   assert.deepEqual(JSON.parse(JSON.stringify(player.apply(frame).game)),report.game);
+   now=501;advance(3);
+   const expired=await a.wait(binary);
+   assert.deepEqual(Array.from(decodeStepPacket(expired).changes),[0,0]);
+   player.apply(expired);
+   c.send({type:'join',code,maxSeats:16,packets:1,compact:true});
+   const [update,late]=await Promise.all([a.wait(is('snapshot')),c.wait(is('snapshot'))]);
+   assert.equal(update.game.map,undefined);assert.deepEqual(late.game.map,start.game.map);
+   player=new PacketPlayer(late);
+   a.send({type:'ready'});const vote=await c.wait(binary);
+   assert.equal(player.apply(vote).ready,1);
+   b.send({type:'ready'});c.send({type:'ready'});
+   const round2=m=>is('snapshot')(m)&&m.round===2;
+   start=await a.wait(round2);await c.wait(round2);assert.ok(start.game.map);
+   assert.deepEqual(start.game,(await b.wait(state(2))).game);
+   a.send({type:'resync'});assert.ok((await a.wait(round2)).game.map);
+   a.send({type:'resync'});assert.ok((await a.wait(state(2))).game.map);
+   advance(6);
+   assert.equal((await a.wait(m=>state(2)(m)&&m.game.tick===6)).game.map,undefined);
+   const next=await c.wait(m=>binary(m)&&decodeStepPacket(m).round===2);
+   assert.equal(new PacketPlayer(start).apply(next).game.tick,6);
+   await b.close();await a.close();await c.wait(is('waiting'));
+   const d=client(base);await d.open;d.send({type:'join',code,maxSeats:16,packets:1});
+   const resumed=await c.wait(m=>is('snapshot')(m)&&m.round===3);
+   assert.ok(resumed.game.map);assert.equal(resumed.game.tick,0);
  }finally{await app.close();}
 });

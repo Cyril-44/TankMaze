@@ -34,7 +34,12 @@ function inPolygon(x:number,y:number,p:readonly (readonly number[])[]){
   }
   return inside;
 }
+// Cheap broad phase for distant bullets and for each laser sample. The
+// enclosing radius is derived from the actual hull and turret vertices.
+const reach=Math.ceil(Math.max(Math.hypot(CLASSIC_BODY.w/2,CLASSIC_BODY.h/2),
+  ...Object.values(SHAPES).flatMap(s=>s.outlines.flatMap(line=>line.map(([x,y])=>Math.hypot(x,y))))));
 export function classicTankHit(p:V&{angle:number;turret?:TurretMode},u:V){
+  if(Math.abs(p.x-u.x)>reach||Math.abs(p.y-u.y)>reach)return false;
   const {x,y}=localPoint(p,u);
   if(Math.abs(x)<=CLASSIC_BODY.w/2&&Math.abs(y)<=CLASSIC_BODY.h/2)return true;
   return turretShapes(p.turret??'bullet').some(outline=>inPolygon(x,y,outline));

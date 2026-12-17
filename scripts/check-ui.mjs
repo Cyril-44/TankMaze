@@ -147,7 +147,7 @@ nodes.get('local-mode').onclick();
 assert.equal(nodes.get('play-mode').textContent,'本地双人');
 assert.equal(nodes.get('game').dataset.view,'play');
 nodes.get('create-form').onsubmit({preventDefault(){}});mock.emit('open');
-assert.deepEqual(mock.sent.pop(),{v:1,type:'create',capacity:2,nick:'',listed:false,name:'',maxSeats:16,compact:true});
+assert.deepEqual(mock.sent.pop(),{v:1,type:'create',capacity:2,nick:'',listed:false,name:'',maxSeats:16,compact:true,packets:1});
 mock.emit('message',{v:1,type:'joined',code:'ABC234',seat:0,chat:true});
 assert.equal(nodes.get('share-code').value,'ABC234');
 assert.equal(nodes.get('match-state').textContent,'等待玩家');

@@ -269,13 +269,16 @@ export function updateRays(g:Game,killed:Set<number>){
   }
   g.arsenal.lasers=g.arsenal.lasers.filter(l=>l.left>1e-6);
   if(g.map.classic&&!flashStep(g.tick))return;
+  // All pieces of a curved beam see exactly the same post-motion hull.
+  // Transform each tank's probes once for this tick, not once per piece.
+  const probes:V[][]=[];
   for(const s of g.arsenal.beams){
     if(s.kind!=='deathRay')continue;
     const d={x:s.to.x-s.from.x,y:s.to.y-s.from.y};
     const radius=deathRayRadius(g,s);
     for(const t of g.tanks)if(t.alive&&t.id!==s.owner&&!killed.has(t.id)&&
-      (g.map.classic?classicWallPoints(t.turret??'bullet').some(([x,y])=>{
-        const p=worldPoint(t,x,y), dx=p.x-s.from.x,dy=p.y-s.from.y;
+      (g.map.classic?(probes[t.id]??=classicWallPoints(t.turret??'bullet').map(([x,y])=>worldPoint(t,x,y))).some(p=>{
+        const dx=p.x-s.from.x,dy=p.y-s.from.y;
         const a=Math.max(0,Math.min(1,(dx*d.x+dy*d.y)/(d.x*d.x+d.y*d.y||1)));
         return (dx-a*d.x)**2+(dy-a*d.y)**2<=radius*radius;
       }):tankHitTime(s.from,d,radius,t)!==null)){

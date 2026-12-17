@@ -1,3 +1,4 @@
+import {PACKET_VERSION,PacketPlayer,encodeInputPacket,type SnapshotPacket,type ResyncPacket} from '../../packages/core/src/packets';
 import {cleanChat,validRadio} from '../../packages/core/src/comms';
 import {MAX_ROOM_PLAYERS,type Game,type Input,type MapData} from '../../packages/core/src/index';
 export type Roster=({nick:string;playing:boolean}|null)[];
@@ -10,19 +11,34 @@ export type HostMessage =
   | {v:1;type:'state';game:Game;round:number;ready:number}
   | {v:1;type:'error';reason:string;draft?:string};
 type WireState={v:1;type:'state';game:Omit<Game,'map'>&{map?:MapData};round:number;ready:number};
-type WireMessage=Exclude<HostMessage,{type:'state'}>|WireState;
+type WireMessage=Exclude<HostMessage,{type:'state'}>|WireState|(Omit<SnapshotPacket,'game'>&{game:WireState['game']});
 type Lobby=({type:'create';capacity:number;listed?:boolean;name?:string}|{type:'join';code:string})&{nick:string};
 export class RoomLink {
   private ws:WebSocket;
   private seq=0;
+  private player:PacketPlayer|null=null;
+  private syncing=false;
+  private rx=0;
+  private sampleAt=performance.now();
+  private rate='…';
+  private repairs=0;
   private map:MapData|null=null;
   private round=-1;
   constructor(url:string,action:Lobby,onMessage:(m:HostMessage)=>void,onClose:()=>void){
     this.ws=new WebSocket(url);
+    this.ws.binaryType='arraybuffer';
     const timeout=setTimeout(()=>{this.ws.close();onClose();},8000);
     this.ws.addEventListener('close',()=>clearTimeout(timeout));
-    this.ws.addEventListener('open',()=>this.send({...action,maxSeats:MAX_ROOM_PLAYERS,compact:true}));
+    this.ws.addEventListener('open',()=>this.send({...action,maxSeats:MAX_ROOM_PLAYERS,compact:true,packets:PACKET_VERSION}));
     this.ws.addEventListener('message',e=>{
+      this.rx+=e.data instanceof ArrayBuffer?e.data.byteLength:e.data.length;
+      if(e.data instanceof ArrayBuffer){
+        if(this.syncing||!this.player)return;
+        let state;
+        try{state=this.player.apply(new Uint8Array(e.data));}
+        catch{this.resync();return;}
+        onMessage(state);return;
+      }
       try{
         const m=JSON.parse(e.data) as WireMessage;
         if(m?.v!==1)return;
@@ -33,12 +49,21 @@ export class RoomLink {
             onMessage({v:1,type:'error',reason:'old_host'});return;
           }
         }
-        if(m.type==='state'){
+        if(m.type==='snapshot'){
+          if(m.game.map){this.map=m.game.map;this.round=m.round;}
+          if(!this.map||this.round!==m.round){this.resync();return;}
+          const game={...m.game,map:this.map};
+          try{this.player=new PacketPlayer({...m,game});}
+          catch{this.syncing=false;this.resync();return;}
+          this.syncing=false;
+          onMessage({v:1,type:'state',game,round:m.round,ready:m.ready});
+        }else if(m.type==='state'){
+          this.player=null;this.syncing=false;
           if(m.game.map){this.map=m.game.map;this.round=m.round;}
           if(!this.map||m.round!==this.round)return;
           onMessage({...m,game:{...m.game,map:this.map}});
         }else if(m.type==='joined'||m.type==='waiting'){
-          this.map=null;this.round=-1;
+          this.map=null;this.round=-1;this.player=null;this.syncing=false;
           onMessage(m);
         }else if(m.type==='chat'||m.type==='radio'){
           if(!Number.isInteger(m.seat)||m.seat<0||m.seat>=MAX_ROOM_PLAYERS)return;
@@ -55,7 +80,23 @@ export class RoomLink {
     this.ws.addEventListener('close',onClose);
   }
   private send(payload:object){if(this.ws.readyState===WebSocket.OPEN)this.ws.send(JSON.stringify({v:1,...payload}));}
-  input(inputs:Input){this.send({type:'input',seq:++this.seq,...inputs});}
+  private resync(){
+    if(this.syncing)return;
+    this.syncing=true;this.repairs++;
+    this.send({type:'resync'} satisfies Omit<ResyncPacket,'v'>);
+  }
+  diagnostics(){
+    const now=performance.now(),elapsed=now-this.sampleAt;
+    if(elapsed>=1000){
+      this.rate=(this.rx/elapsed).toFixed(1)+' KB/s';
+      this.rx=0;this.sampleAt=now;
+    }
+    return (this.syncing?'同步中':this.player?'Packet':'JSON')+' ↓'+this.rate+' · 校正 '+this.repairs;
+  }
+  input(inputs:Input){
+    if(this.player&&this.ws.readyState===WebSocket.OPEN)this.ws.send(encodeInputPacket(++this.seq,inputs));
+    else this.send({type:'input',seq:++this.seq,...inputs});
+  }
   chat(text:string){this.send({type:'chat',text});}
   radio(id:number){this.send({type:'radio',id});}
   ready(){this.send({type:'ready'});}

@@ -1,4 +1,4 @@
-import {HZ,type Ball,type Game,type Tank} from '../../packages/core/src/index.ts';
+import {HZ,REFERENCE_FPS,type Ball,type Game,type Tank} from '../../packages/core/src/index.ts';
 
 const mix=(a:number,b:number,f:number)=>a+(b-a)*f;
 const shortestAngle=(a:number,b:number)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
@@ -18,11 +18,21 @@ export class ArenaPresentation {
       this.key=key;this.tick=-1;this.nextTanks=[];this.nextBalls.clear();
     }
     if(g.tick===this.tick)return;
-    const period=remote?Math.max(20,Math.min(90,(g.tick-this.tick)*1000/HZ)):1000/25;
+    // A 25 Hz movement frame alternates between two and three 60 Hz ticks.
+    // When a packet arrives early continue from the displayed pose, never
+    // skip a pending reflection point or extrapolate an unconfirmed hit.
+    const gap=g.tick-this.tick;
+    const period=remote&&gap>3?Math.min(65,gap*1000/HZ):1000/REFERENCE_FPS;
+    if(remote&&this.tick>=0&&this.phase()<1){
+      const tanks=this.nextTanks.map(t=>this.tank(t));
+      const balls=new Map<number,Ball>();
+      for(const [id,b] of this.nextBalls)balls.set(id,b.renderBend?b:this.ball(b));
+      this.oldTanks=tanks;this.oldBalls=balls;
+    }else{
+      this.oldTanks=this.nextTanks;this.oldBalls=this.nextBalls;
+    }
     this.interval=this.tick<0?0:period;
     this.fromTime=this.now;this.tick=g.tick;
-    this.oldTanks=this.nextTanks;
-    this.oldBalls=this.nextBalls;
     this.nextTanks=g.tanks.map(t=>({...t}));
     this.nextBalls=new Map(g.balls.filter(b=>b.uid!==undefined).map(b=>[b.uid!,{...b}]));
   }
