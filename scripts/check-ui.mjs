@@ -99,10 +99,12 @@ for(let i=0;i<1000&&nodes.get('round-overlay').hidden;i++)globalThis.testScene.u
 assert.notEqual(nodes.get('round-title').textContent,'');
 assert.equal(nodes.get('round-overlay').hidden,false);
 assert.equal(nodes.get('score1').textContent,'1');
+assert.equal(nodes.get('hud-score1').textContent,'1');
 for(let i=0;i<135&&nodes.get('round-overlay').hidden===false;i++)globalThis.testScene.update(0,1000/60);
 assert.equal(nodes.get('round-overlay').hidden,true);
 assert.equal(nodes.get('score1').textContent,'1');
 assert.equal(nodes.get('round-code').textContent,'ROUND 04');
+assert.equal(nodes.get('hud-round').textContent,'ROUND 04');
 nodes.get('reset').onclick();
 assert.equal(nodes.get('score1').textContent,'0');
 nodes.get('solo-mode').onclick();

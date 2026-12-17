@@ -11,7 +11,13 @@ import {CRATE_ICONS} from './crate-icons';
 import {newGame,newClassicRound,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
 import {RoomLink,type HostMessage} from './room';
 import {fittedMaze} from '../../packages/core/src/maze';
-const nextMaze=(seed:number,previous?:Parameters<typeof fittedMaze>[1])=>fittedMaze(seed,previous,window.innerWidth/window.innerHeight);
+const nextMaze=(seed:number,previous?:Parameters<typeof fittedMaze>[1])=>{
+  const field=document.querySelector<HTMLElement>('#playfield');
+  const hud=document.querySelector<HTMLElement>('.hud');
+  const width=field?.clientWidth||window.innerWidth;
+  const height=(field?.clientHeight||window.innerHeight)-(hud?.offsetHeight||0);
+  return fittedMaze(seed,previous,width/Math.max(1,height));
+};
 const randomSeed=()=>globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
 const $=<T extends HTMLElement=HTMLElement>(s:string)=>document.querySelector(s) as T;
 const colors=[0x51b68c,0xf18860];
@@ -47,9 +53,19 @@ function updateMatchState(){
   const node=$('#match-state'), text=matchText(); if(node.textContent!==text)node.textContent=text;
 }
 const ui=()=>{
-  gameState.score.forEach((n,i)=>$('#score'+i).textContent=String(n));
+  gameState.score.forEach((n,i)=>{
+    const value=String(n);
+    for(const prefix of ['#score','#hud-score']){
+      const node=$(prefix+i);
+      if(node.textContent!==value)node.textContent=value;
+    }
+  });
   const r=gameState.result,f=r==='draw'?'平局':r===null?'交战中':playerName(r)+'获胜';
-  $('#round-code').textContent='ROUND '+String(round).padStart(2,'0');
+  const roundText='ROUND '+String(round).padStart(2,'0');
+  if($('#hud-round').textContent!==roundText){
+    $('#round-code').textContent=roundText;
+    $('#hud-round').textContent=roundText;
+  }
   $('#round-score').textContent=gameState.score.join('  :  ');
   updateMatchState(); $('#round-title').textContent=r===null?'':f;
   $('#round-overlay').hidden=remoteWaiting||r===null;
@@ -83,8 +99,9 @@ let view:View='home';
 let hintTimer:ReturnType<typeof setTimeout>;
 function hint(text:string){
   clearTimeout(hintTimer);
-  $('#hint').textContent=text;$('#hint').hidden=false;
-  hintTimer=setTimeout(()=>$('#hint').hidden=true,2600);
+  const node=$(view==='play'?'#play-hint':'#hint');
+  node.textContent=text;node.hidden=false;
+  hintTimer=setTimeout(()=>node.hidden=true,2600);
 }
 function setView(next:View){
   view=next;
@@ -95,7 +112,7 @@ function setView(next:View){
   $('#room-panel').hidden=view!=='rooms';
   $('#arena').inert=view!=='play';
   $('#round-overlay').inert=view!=='play';
-  $('#hint').hidden=true;
+  $('#hint').hidden=true;$('#play-hint').hidden=true;
   down.clear();binding=null;controls();clock.reset();sendLocalInput(performance.now(),true);
   if(view==='pause'){
     $('#pause-title').textContent=link?'游戏菜单':'游戏暂停';
@@ -552,5 +569,5 @@ class Arena extends Phaser.Scene{
   }
 }
 controls();ui();lobbyButtons();setView(view);
-new Phaser.Game({type:Phaser.CANVAS,width:arenaMap.width,height:arenaMap.height,parent:'arena',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.NONE}});
+new Phaser.Game({type:Phaser.CANVAS,width:arenaMap.width,height:arenaMap.height,parent:'map-canvas',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.NONE}});
 
