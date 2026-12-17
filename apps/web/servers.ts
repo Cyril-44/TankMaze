@@ -58,8 +58,6 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
   const room=el<HTMLInputElement>('room-code');
   const actions=el<HTMLDialogElement>('room-actions');
   const roomName=el<HTMLInputElement>('room-name');
-  const nick=el<HTMLInputElement>('nickname'),dialogNick=el<HTMLInputElement>('room-nick');
-  dialogNick.oninput=()=>{nick.value=dialogNick.value;};
   const capacity=el<HTMLSelectElement>('capacity');
   capacity.onchange=()=>{el('capacity-help').hidden=capacity.value==='2';};
   for(let i=3;i<=MAX_ROOM_PLAYERS;i++){
@@ -131,7 +129,7 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
     el('action-host').textContent=entry.name+' · '+new URL(entry.url).host;
     el('create-form').hidden=!create;
     el('join-form').hidden=create;
-    room.value=code;dialogNick.value=nick.value;
+    room.value=code;
     capacity.value='2';
     capacity.disabled=statuses.get(entry.url)?.maxSeats===2;
     el('capacity-help').hidden=!capacity.disabled;

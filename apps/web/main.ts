@@ -33,7 +33,10 @@ type OfflineMode='local'|'solo';
 let offlineMode:OfflineMode='local', bot:PracticeBot|null=null;
 const modeScores:Partial<Record<OfflineMode,Pick<Game,'score'|'stats'>>>={};
 let suspendedRound=1, suspendedGame:ReturnType<typeof newGame>|null=null, sendAt=-Infinity, lastInput='';
-const playerName=(seat:number)=>mySeat===null&&offlineMode==='solo'&&seat===1?'陪练':roster[seat]?.nick||names[seat];
+const nickname=bindNickname();
+const playerName=(seat:number)=>mySeat===null&&offlineMode==='solo'
+  ?seat===1?'陪练':nickname()||names[seat]
+  :roster[seat]?.nick||names[seat];
 const messages:Record<string,string>={missing_room:'找不到这个房间，检查邀请码和服务器地址。',bad_code:'请输入 6 位邀请码。',room_full:'房间已满。',old_host:'这台服务器仅支持双人房，请更新后端或选择其他服务器。',server_full:'服务器人数或房间数已满。',invalid_message:'版本不匹配或消息无效。',invalid_input:'服务器拒绝了操作输入。'};
 
 let round=1, arenaMap=nextMaze(randomSeed()), roundPause=0, suspendedPause=0;
@@ -113,6 +116,34 @@ function hint(text:string){
   node.textContent=text;node.hidden=false;
   hintTimer=setTimeout(()=>node.hidden=true,2600);
 }
+function bindNickname(){
+  const key='tank-nickname-v1';
+  const fields=['home-nick','settings-nick','nickname','room-nick'].map(id=>$<HTMLInputElement>('#'+id));
+  const clean=(value:string)=>Array.from(value.replace(/[\p{C}]/gu,'').trim()).slice(0,12).join('');
+  let name='';
+  try{name=clean(localStorage.getItem(key)??'');}catch{}
+  for(const field of fields){
+    field.value=name;
+    const save=()=>{
+      name=clean(field.value);
+      for(const other of fields)if(other!==field)other.value=name;
+      try{
+        if(name)localStorage.setItem(key,name);
+        else localStorage.removeItem(key);
+      }catch{hint('浏览器未能保存昵称，仅本次有效。');}
+    };
+    field.oninput=e=>{if(!(e as InputEvent).isComposing)save();};
+    field.addEventListener('compositionend',save);
+    field.onblur=()=>{field.value=name;};
+    field.onfocus=()=>controls.reset();
+    field.onkeydown=e=>{
+      if(!e.isComposing&&(e.key==='Enter'||e.key==='Escape'&&field.id==='home-nick')){
+        e.preventDefault();e.stopPropagation();field.blur();
+      }
+    };
+  }
+  return ()=>name;
+}
 const focusArena=()=>document.querySelector('canvas')?.focus({preventScroll:true});
 function stopDriving(){controls.reset();sendLocalInput(performance.now(),true);}
 let radioAudio:AudioContext|undefined;
@@ -133,6 +164,9 @@ function setView(next:View){
   $('#game').dataset.view=view;
   $('#home').hidden=view!=='home';
   $('#settings').hidden=view!=='settings'&&view!=='pausedSettings';
+  if(!$('#settings').hidden){
+    $('#nick-tip').textContent=link?'自动保存在此浏览器，下次进入房间时生效。':'最多 12 个字符，自动保存在此浏览器。';
+  }
   $('#pause').hidden=view!=='pause';
   $('#room-panel').hidden=view!=='rooms';
   $('#arena').inert=view!=='play';
@@ -226,7 +260,7 @@ function openRoom(create:boolean){
   status('正在连接…');
   let current:RoomLink;
   const listed=$<HTMLInputElement>('#listed');
-  const nick=$<HTMLInputElement>('#nickname').value.trim();
+  const nick=nickname();
   const capacity=Number($<HTMLSelectElement>('#capacity').value);
   const publish=listed.checked&&!listed.disabled;
   try{
@@ -312,7 +346,10 @@ function chooseServer(){
 function exitRoom(){
   const old=link;leaveOnline();old?.close();status('');
 }
-function done(){setView(view==='pausedSettings'?'pause':'home');}
+function done(){
+  if(view==='pausedSettings'&&!link&&offlineMode==='solo')ui();
+  setView(view==='pausedSettings'?'pause':'home');
+}
 $('#solo-mode').onclick=()=>selectMode('solo');
 $('#local-mode').onclick=()=>selectMode('local');
 $('#room-toggle').onclick=chooseServer;

@@ -258,6 +258,16 @@ main:not([data-view=play]) :is(#round-overlay,#telemetry){display:none}
 #summary{margin-right:auto}
 .nick-field,.capacity-field{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:14px;white-space:nowrap}
 .nick-field input:not([type=checkbox]),.capacity-field select{flex:1;padding:7px 10px}
+#home-profile{background:#152d35f2;color:var(--mint);border:3px solid #102128;box-shadow:inset 2px 2px #526967,inset -2px -2px #0a1d25,0 3px #081b23aa;
+  font-weight:700;font-size:clamp(14px,1.9vh,18px);padding:0 4%;gap:.6em;cursor:text;margin-top:.6vh;min-width:0}
+#home-profile svg{width:1.25em;shape-rendering:crispEdges}
+#home-profile svg:last-child{width:1em;color:var(--muted)}
+#home-profile input{font-size:16px;background:transparent;outline:none;border:none;padding:0 .4em;height:clamp(34px,5vh,48px);color:var(--paper)}
+#home-profile input::placeholder{color:#b3c7c7;font-weight:400}
+#home-profile:focus-within{outline:3px solid #ffe58a;outline-offset:2px}
+#settings #nick-tip{margin:6px 0 16px;font-size:13px}
+@media(max-height:410px){#home-profile{margin:0}#home-profile input{height:26px}#home{gap:2vh}#home nav{gap:5px}}
+@media(max-height:340px){#home h1{display:none}}
 .tree-caption .nick-field input:not([type=checkbox]){width:clamp(90px,16vw,185px)}
 .capacity-field select{font:inherit;background:#10232b;color:var(--paper);border:2px solid #657b77}
 #ffa-count{white-space:nowrap;color:var(--mint);font:700 clamp(11px,1.65vmin,15px) system-ui}
