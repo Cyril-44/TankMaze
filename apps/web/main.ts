@@ -341,7 +341,14 @@ class Arena extends Phaser.Scene{
   private presentation=new ArenaPresentation();
   private art!:Phaser.GameObjects.Graphics;
   private crateSprites:Phaser.GameObjects.Image[]=[];
-  private size='';
+  private logicalSize='';
+  private pixelWidth=0;
+  private pixelHeight=0;
+  private scaleXWorld=1;
+  private scaleYWorld=1;
+  private density=0;
+  private resizePending=true;
+  private floorBuffer?:HTMLCanvasElement;
   private shakeMark:typeof marks[number]|null=null;
   private smokeTick=-1;
   private smokeRound='';
@@ -369,21 +376,68 @@ class Arena extends Phaser.Scene{
   }
   preload(){
     for(const [kind,svg] of Object.entries(CRATE_ICONS))
-      this.load.svg('crate-'+kind,'data:image/svg+xml;base64,'+btoa(svg));
+      this.load.svg('crate-'+kind,'data:image/svg+xml;base64,'+btoa(svg),{width:256,height:256});
   }
-  create(){this.floor=this.add.graphics().setDepth(0);this.art=this.add.graphics().setDepth(2);this.game.canvas.tabIndex=0;this.game.canvas.setAttribute('aria-label','双人坦克迷宫');this.game.canvas.addEventListener('pointerdown',()=>this.game.canvas.focus());this.draw();}
+  create(){
+    this.floor=this.add.graphics().setDepth(0);
+    this.art=this.add.graphics().setDepth(2);
+    // Avoid half-pixel translations from the camera center on odd-sized buffers.
+    this.cameras.main.setOrigin(0,0);
+    const canvas=this.game.canvas;
+    canvas.tabIndex=0;
+    canvas.setAttribute('aria-label','双人坦克迷宫');
+    canvas.addEventListener('pointerdown',()=>canvas.focus());
+    if(typeof ResizeObserver!=='undefined'){
+      const observer=new ResizeObserver(()=>{this.resizePending=true;});
+      observer.observe($('#map-canvas'));
+      this.events.once('shutdown',()=>observer.disconnect());
+    }
+    this.draw();
+  }
+  // The simulation stays in maze units. Only the drawing surfaces track physical pixels.
+  private syncViewport(w:number,h:number){
+    const size=w+'x'+h;
+    const density=window.devicePixelRatio||1;
+    if(this.logicalSize===size&&!this.resizePending&&this.density===density)return false;
+    if(this.logicalSize!==size){
+      $('#arena').style.setProperty('--arena-ratio',String(w/h));
+      this.logicalSize=size;
+    }
+    this.density=density;
+    this.resizePending=false;
+    const box=$('#map-canvas').getBoundingClientRect();
+    const width=box.width*density||w,height=box.height*density||h;
+    // Fit native 4K while bounding memory for extreme zoom and high-DPI monitors.
+    const limit=Math.min(1,Math.sqrt(8_400_000/(width*height)),5120/Math.max(width,height));
+    const pw=Math.max(1,Math.round(width*limit)),ph=Math.max(1,Math.round(height*limit));
+    if(this.pixelWidth!==pw||this.pixelHeight!==ph){
+      this.pixelWidth=pw;this.pixelHeight=ph;
+      this.scale.resize(pw,ph);
+      this.cameras.main.setViewport(0,0,pw,ph);
+    }
+    this.scaleXWorld=pw/w;this.scaleYWorld=ph/h;
+    this.floor.setScale(this.scaleXWorld,this.scaleYWorld);
+    this.art.setScale(this.scaleXWorld,this.scaleYWorld);
+    return true;
+  }
+  private cacheFloor(){
+    const w=this.pixelWidth,h=this.pixelHeight;
+    if(!this.floorBuffer||this.floorBuffer.width!==w||this.floorBuffer.height!==h){
+      if(this.floorBuffer)this.textures.remove('arena-floor');
+      // A plain canvas texture avoids a full pixel readback on every resize.
+      const buffer=document.createElement('canvas');
+      buffer.width=w;buffer.height=h;
+      buffer.getContext('2d',{alpha:false});
+      this.textures.create('arena-floor',buffer)!.add('__BASE',0,0,0,w,h);
+      this.floorBuffer=buffer;
+      if(!this.floorSprite)this.floorSprite=this.add.image(0,0,'arena-floor').setOrigin(0,0).setDepth(0);
+      else this.floorSprite.setTexture('arena-floor');
+    }
+    this.floor.setVisible(true).generateTexture(this.floorBuffer,w,h).setVisible(false);
+  }
   draw(){
     const a=this.art,g=gameState,{width:w,height:h,cell,walls}=g.map;
-    const size=w+'x'+h;
-    if(this.size!==size){
-      const arena=$('#arena');
-      // The responsive box owns CSS sizing; Phaser only owns logical pixels.
-      // This avoids a second fit calculation after changing maze aspect ratio.
-      arena.style.setProperty('--arena-ratio',String(w/h));
-      this.scale.resize(w,h);
-      this.cameras.main.setViewport(0,0,w,h);
-      this.size=size;
-    }
+    const resized=this.syncViewport(w,h);
     a.clear();
     if(g.map.classic){
       let recent:typeof marks[number]|undefined;for(let i=marks.length-1;i>=0;i--)if(marks[i].kind==='hit'||marks[i].kind==='blast'){recent=marks[i];break;}
@@ -396,26 +450,22 @@ class Arena extends Phaser.Scene{
     if(g.map.classic&&(this.floorKey!==roundKey||mySeat!==null||flashStep(g.tick)||g.tick===0))
       this.presentation.capture(g,roundKey,mySeat!==null);
     const floor=this.floor;
-    if(this.floorKey!==roundKey){
+    if(this.floorKey!==roundKey||resized){
       this.floorKey=roundKey;
       floor.clear().fillStyle(0xf4ead0).fillRect(0,0,w,h);
-    for(let y=0;y<h;y+=cell)for(let x=0;x<w;x+=cell){
-      floor.fillStyle((x/cell+y/cell)%2?0xf2e7cc:0xeee1c2).fillRect(x,y,cell,cell);
-      for(let jj=14;jj<cell;jj+=15)for(let ii=14;ii<cell;ii+=15)
-        floor.fillStyle(0x9c8b63,.16).fillCircle(x+ii,y+jj,.64);
-      floor.fillStyle(0x9c8b63,.24).fillCircle(x+cell/2,y+cell/2,1.25);
-    }
-    for(const r of walls){
-      floor.fillStyle(0x776343,.28).fillRect(r.x+2,r.y+3,r.w,r.h);
-      floor.fillStyle(0x393c33).fillRect(r.x,r.y,r.w,r.h);
-      if(r.w>r.h)floor.fillStyle(0x737464).fillRect(r.x,r.y,r.w,1.5);
-      else floor.fillStyle(0x737464).fillRect(r.x,r.y,1.5,r.h);
-    }
-      if(this.textures.exists('arena-floor'))this.textures.remove('arena-floor');
-      floor.setVisible(true);floor.generateTexture('arena-floor',w,h);
-      if(!this.floorSprite)this.floorSprite=this.add.image(0,0,'arena-floor').setOrigin(0,0).setDepth(0);
-      else this.floorSprite.setTexture('arena-floor');
-      floor.setVisible(false);
+      for(let y=0;y<h;y+=cell)for(let x=0;x<w;x+=cell){
+        floor.fillStyle((x/cell+y/cell)%2?0xf2e7cc:0xeee1c2).fillRect(x,y,cell,cell);
+        for(let jj=14;jj<cell;jj+=15)for(let ii=14;ii<cell;ii+=15)
+          floor.fillStyle(0x9c8b63,.16).fillCircle(x+ii,y+jj,.64);
+        floor.fillStyle(0x9c8b63,.24).fillCircle(x+cell/2,y+cell/2,1.25);
+      }
+      for(const r of walls){
+        floor.fillStyle(0x776343,.28).fillRect(r.x+2,r.y+3,r.w,r.h);
+        floor.fillStyle(0x393c33).fillRect(r.x,r.y,r.w,r.h);
+        if(r.w>r.h)floor.fillStyle(0x737464).fillRect(r.x,r.y,r.w,1.5);
+        else floor.fillStyle(0x737464).fillRect(r.x,r.y,1.5,r.h);
+      }
+      this.cacheFloor();
     }
     for(let i=0;i<Math.max(this.crateSprites.length,g.arsenal.crates.length);i++){
       const c=g.arsenal.crates[i];
@@ -423,7 +473,9 @@ class Arena extends Phaser.Scene{
       icon.setVisible(!!c);
       if(c){
         const size=(g.map.classic ? .30 : .40)*cell*crateScale(c,g.tick);
-        icon.setPosition(c.x,c.y).setRotation(c.angle??0).setTexture('crate-'+c.kind).setDisplaySize(size,size);
+        icon.setPosition(c.x*this.scaleXWorld,c.y*this.scaleYWorld)
+          .setRotation(c.angle??0).setTexture('crate-'+c.kind)
+          .setDisplaySize(size*this.scaleXWorld,size*this.scaleYWorld);
       }
     }
     for(const m of g.arsenal.mines){
@@ -543,7 +595,10 @@ class Arena extends Phaser.Scene{
     }
   }
   update(_t:number,delta:number){
-    if(view!=='play'&&(mySeat===null||remoteWaiting))return;
+    if(view!=='play'&&(mySeat===null||remoteWaiting)){
+      if((view==='pause'||view==='pausedSettings')&&(this.resizePending||this.density!==(window.devicePixelRatio||1)))this.draw();
+      return;
+    }
     this.presentation.advance(delta);
     clock.frame(delta/1000,()=>{
       for(const m of marks)m.frames--;
@@ -569,5 +624,5 @@ class Arena extends Phaser.Scene{
   }
 }
 controls();ui();lobbyButtons();setView(view);
-new Phaser.Game({type:Phaser.CANVAS,width:arenaMap.width,height:arenaMap.height,parent:'map-canvas',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.NONE}});
+new Phaser.Game({type:Phaser.CANVAS,antialias:true,pixelArt:false,roundPixels:false,width:arenaMap.width,height:arenaMap.height,parent:'map-canvas',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.NONE}});
 

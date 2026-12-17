@@ -45,7 +45,7 @@ button:disabled{cursor:default;opacity:.5}
   padding:0 var(--rim) var(--rim);background:#38535a;box-shadow:var(--frame);
 }
 #map-canvas{position:relative;aspect-ratio:var(--arena-ratio);overflow:hidden;box-shadow:0 0 0 2px #101d23}
-#arena canvas{display:block;width:100%!important;height:100%!important;outline:0;image-rendering:pixelated}
+#arena canvas{display:block;width:100%!important;height:100%!important;position:absolute;inset:0;outline:0;image-rendering:auto}
 .hud{
   display:grid;grid-template-columns:auto 1fr auto;align-items:center;
   height:var(--rail);padding:0 clamp(5px,1vmin,12px);gap:10px;
