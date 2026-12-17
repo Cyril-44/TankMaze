@@ -6,7 +6,7 @@ export type HostMessage =
   | {v:1;type:'error';reason:string};
 type WireState={v:1;type:'state';game:Omit<Game,'map'>&{map?:MapData};round:number;ready:number};
 type WireMessage=Exclude<HostMessage,{type:'state'}>|WireState;
-type Lobby={type:'create'}|{type:'join';code:string};
+type Lobby={type:'create';listed?:boolean;name?:string}|{type:'join';code:string};
 export class RoomLink {
   private ws:WebSocket;
   private seq=0;

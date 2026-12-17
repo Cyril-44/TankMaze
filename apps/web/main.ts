@@ -10,7 +10,8 @@ import {CLASSIC_SOUND} from './classic-sound';
 import {CRATE_ICONS} from './crate-icons';
 import {newGame,newClassicRound,tick,FixedClock,CFG,HZ,type Input,type GameEvent} from '../../packages/core/src/index';
 import {RoomLink,type HostMessage} from './room';
-import {nextMaze} from '../../packages/core/src/maze';
+import {fittedMaze} from '../../packages/core/src/maze';
+const nextMaze=(seed:number,previous?:Parameters<typeof fittedMaze>[1])=>fittedMaze(seed,previous,window.innerWidth/window.innerHeight);
 const randomSeed=()=>globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
 const $=<T extends HTMLElement=HTMLElement>(s:string)=>document.querySelector(s) as T;
 const colors=[0x51b68c,0xf18860];
@@ -49,6 +50,7 @@ const ui=()=>{
   gameState.score.forEach((n,i)=>$('#score'+i).textContent=String(n));
   const r=gameState.result,f=r==='draw'?'平局':r===null?'交战中':playerName(r)+'获胜';
   $('#round-code').textContent='ROUND '+String(round).padStart(2,'0');
+  $('#round-score').textContent=gameState.score.join('  :  ');
   updateMatchState(); $('#round-title').textContent=r===null?'':f;
   $('#round-overlay').hidden=remoteWaiting||r===null;
   refreshWeapons();
@@ -68,7 +70,7 @@ function controls(){
   }
 }
 function restart(clear=false){
-  if(gameState.settleAt!==null&&!remoteWaiting)return;
+  if(!clear&&gameState.settleAt!==null&&!remoteWaiting)return;
   if(mySeat!==null){
     if(!remoteWaiting&&!clear){down.clear();sendLocalInput(performance.now(),true);link?.ready();}
     return;
@@ -76,9 +78,39 @@ function restart(clear=false){
   roundPause=0;round=clear?1:round+1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=clear?newGame(arenaMap,[0,0],offlineMode==='solo'):newClassicRound(arenaMap,gameState,offlineMode==='solo');bot=offlineMode==='solo'?new PracticeBot():null;clock.reset();down.clear();marks.length=0;ui();
 }
 function status(text:string){$('#room-status').textContent=text;}
-const servers=serverPicker(status);
+type View='home'|'play'|'pause'|'settings'|'pausedSettings'|'rooms';
+let view:View='home';
+let hintTimer:ReturnType<typeof setTimeout>;
+function hint(text:string){
+  clearTimeout(hintTimer);
+  $('#hint').textContent=text;$('#hint').hidden=false;
+  hintTimer=setTimeout(()=>$('#hint').hidden=true,2600);
+}
+function setView(next:View){
+  view=next;
+  $('#game').dataset.view=view;
+  $('#home').hidden=view!=='home';
+  $('#settings').hidden=view!=='settings'&&view!=='pausedSettings';
+  $('#pause').hidden=view!=='pause';
+  $('#room-panel').hidden=view!=='rooms';
+  $('#arena').inert=view!=='play';
+  $('#round-overlay').inert=view!=='play';
+  $('#hint').hidden=true;
+  down.clear();binding=null;controls();clock.reset();sendLocalInput(performance.now(),true);
+  if(view==='pause'){
+    $('#pause-title').textContent=link?'游戏菜单':'游戏暂停';
+    $('#pause-info').textContent=link?'房间 '+roomCode+' · 你是'+names[mySeat!]+' · 联机继续计时':
+      offlineMode==='solo'?'方向键移动与转向，M 开火':'本地双人 · 可在设置里更改按键';
+    $('#quit').textContent=link?'退出房间':'返回主菜单';
+  }
+  if(view==='play')focusArena();
+}
+const servers=serverPicker(status,()=>setView('rooms'),code=>{
+  $<HTMLInputElement>('#room-code').value=code;openRoom(false);
+});
 function lobbyButtons(){
-  $('#change-server').toggleAttribute('disabled',!!link);
+  $('#change-server').hidden=!!link;
+  $('#room-actions').hidden=!!link;
   $('#test-server').hidden=!!link;
   $('#current-status').hidden=!!link;
   $('#room-code').toggleAttribute('disabled',!!link);
@@ -91,24 +123,20 @@ function lobbyButtons(){
   $<HTMLInputElement>('#share-code').value=roomCode;
   $('#reset').toggleAttribute('disabled',mySeat!==null);
   const solo=mySeat===null&&offlineMode==='solo';
-  $('#local-controls').hidden=mySeat!==null||solo;
-  $('#online-controls').hidden=mySeat===null&&!solo;
-  $('#online-controls').setAttribute('aria-label',solo?'单人操作':'联机操作');
-  $('#remap-tip').hidden=mySeat!==null||solo;
   $('#player2-name').textContent=solo?'陪练':'珊瑚';
-  $('#player2-badge').textContent=solo?'AI':'P2';
+
   $('#local-mode').setAttribute('aria-pressed',String(mySeat===null&&!solo));
   $('#solo-mode').setAttribute('aria-pressed',String(solo));
   for(const id of ['#solo-mode','#local-mode']) $(id).toggleAttribute('disabled',!!link);
   $('#restart').textContent=mySeat!==null?'准备新回合 · R':'新回合 · R';
-  $('#play-mode').textContent=mySeat!==null?'多人联机 · '+(mySeat+1)+'P':solo?'单人陪练':'本地双人 · 01';
+  $('#play-mode').textContent=mySeat!==null?'多人联机 · '+(mySeat+1)+'P':solo?'单人陪练':'本地双人';
 }
 function leaveOnline(){
   if(suspendedGame){
     gameState=suspendedGame;round=suspendedRound;roundPause=suspendedPause;marks.length=0;suspendedGame=null;
   }
   link=null;roomCode='';mySeat=null;remoteWaiting=false;rematch=0;sendAt=-Infinity;lastInput='';
-  down.clear(); clock.reset(); ui();lobbyButtons();
+  down.clear(); clock.reset(); ui();lobbyButtons();setView('rooms');servers.browse();
 }
 function netMessage(m:HostMessage){
   if(m.type==='error'){status(messages[m.reason]??'操作没成功，请重试。');if(mySeat===null){const old=link;leaveOnline();old?.close();}return;}
@@ -118,11 +146,16 @@ function netMessage(m:HostMessage){
     status('你是 '+names[m.seat]+'。把邀请码发给队友。');return;
   }
   if(m.type==='waiting'){
-    remoteWaiting=true;rematch=0;down.clear();ui();status('等待队友加入。加入后会开新一局。');return;
+    remoteWaiting=true;rematch=0;down.clear();ui();setView('rooms');status('你是'+names[mySeat!]+'，可向好友发送邀请链接。');return;
   }
   const newRound=remoteWaiting||round!==m.round, previousReady=rematch;
   round=m.round;rematch=m.ready;remoteWaiting=false;gameState=m.game;
-  if(newRound){marks.length=0;sendAt=-Infinity;lastInput='';focusArena();}
+  if(newRound){
+    marks.length=0;sendAt=-Infinity;lastInput='';
+    if(view==='rooms'){setView('play');hint('你是'+names[mySeat!]+'　·　方向键移动　M 开火　Esc 菜单');}
+    else if(view==='play')focusArena();
+  }
+  if(!newRound&&rematch!==previousReady&&view==='play')hint('申请换图 '+rematch+'/2 · 双方按 R 确认');
   for(const e of m.game.events)effect(e);
   if(newRound||rematch!==previousReady)status('双方已连接 · '+(rematch?'准备新回合 '+rematch+'/2':'R 申请换图，双方确认后开始'));
   ui();
@@ -136,15 +169,18 @@ function openRoom(create:boolean){
   if(!create&&!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(code)){status(messages.bad_code);return;}
   status('正在连接…');
   let current:RoomLink;
+  const listed=$<HTMLInputElement>('#listed');
+  const publish=listed.checked&&!listed.disabled;
   try{
-    current=new RoomLink(servers.url(),create?{type:'create'}:{type:'join',code},
+    current=new RoomLink(servers.url(),create?{type:'create',listed:publish,name:publish?$<HTMLInputElement>('#room-name').value:''}:{type:'join',code},
     m=>{if(link===current)netMessage(m);},
     ()=>{if(link===current){
       const joined=mySeat!==null;leaveOnline();
       status(joined?'连接已断开。重新加入会开始新一局。':'连接失败或超时，请检查地址、服务器状态和允许的前端来源。');
     }});
   }catch{status('浏览器无法连接该地址，请检查协议和端口。');return;}
-  link=current;lobbyButtons();
+  listed.checked=false;$('#room-name').hidden=true;
+  servers.stop();link=current;lobbyButtons();
 }
 function sendLocalInput(now:number,force=false){
   if(mySeat===null||remoteWaiting||!link)return;
@@ -157,7 +193,19 @@ function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String
 function readKeys(k:readonly string[]):Input{const forward=down.has(k[0]),back=down.has(k[1]);return {throttle:forward?(back ? .375 : 1):(back?-1:0),turn:+down.has(k[3])-+down.has(k[2]),fire:down.has(k[4])};}
 function read(i:number):Input{return readKeys(layouts[i]);}
 window.addEventListener('keydown',e=>{
-  if($<HTMLDialogElement>('#servers').open||e.ctrlKey||e.metaKey||e.altKey||e.target instanceof HTMLInputElement)return;
+  if($<HTMLDialogElement>('#servers').open||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.code==='Escape'&&!binding){
+    e.preventDefault();if(e.repeat)return;
+    if(view==='play')setView('pause');
+    else if(view==='pause')setView('play');
+    else if(view==='pausedSettings'||view==='settings')done();
+    else if(view==='rooms'){
+      if(link){exitRoom();return;}
+      chooseServer();
+    }
+    return;
+  }
+  if(e.target instanceof HTMLInputElement)return;
   if(binding){
     if(e.repeat)return;
     if(e.code==='Tab')return;
@@ -168,6 +216,7 @@ window.addEventListener('keydown',e=>{
     }
     binding=null;controls();return;
   }
+  if(view!=='play')return;
   if(e.target instanceof HTMLButtonElement&&(e.code==='Enter'||e.code==='Space'))return;
   const playable=(mySeat===null&&offlineMode==='local'?layouts.flat():onlineKeys as readonly string[]).includes(e.code);
   if(e.code==='KeyR'||e.code==='Backquote'||playable)e.preventDefault();
@@ -181,27 +230,47 @@ document.addEventListener('visibilitychange',()=>{down.clear();sendLocalInput(pe
 const focusArena=()=>document.querySelector('canvas')?.focus();
 function selectMode(mode:OfflineMode){
   if(link)return;
-  if(mode!==offlineMode){
-    modeScores[offlineMode]=[...gameState.score];
-    offlineMode=mode;
-    roundPause=0;round=1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,modeScores[mode],mode==='solo');
-    bot=mode==='solo'?new PracticeBot():null;
-    down.clear();binding=null;clock.reset();marks.length=0;controls();ui();
-  }
-  $('#room-panel').hidden=true;$('#room-toggle').setAttribute('aria-expanded','false');
-  lobbyButtons();focusArena();
+  modeScores[offlineMode]=[...gameState.score];
+  offlineMode=mode;
+  roundPause=0;round=1;arenaMap=nextMaze(randomSeed(),arenaMap);gameState=newGame(arenaMap,modeScores[mode],mode==='solo');
+  bot=mode==='solo'?new PracticeBot():null;
+  down.clear();binding=null;clock.reset();marks.length=0;controls();ui();
+  lobbyButtons();setView('play');
+  hint(mode==='solo'?'方向键移动　M 开火　Esc 菜单':'薄荷 '+layouts[0].map(fmt).join(' ')+'　·　珊瑚 '+layouts[1].map(fmt).join(' ')+'　·　Esc 菜单');
 }
+function chooseServer(){
+  setView('home');
+  void servers.open();
+}
+function exitRoom(){
+  const old=link;leaveOnline();old?.close();status('已退出房间。');
+}
+function done(){setView(view==='pausedSettings'?'pause':'home');}
 $('#solo-mode').onclick=()=>selectMode('solo');
 $('#local-mode').onclick=()=>selectMode('local');
-$('#room-toggle').onclick=()=>{
-  const p=$('#room-panel');p.hidden=!p.hidden;
-  $('#room-toggle').setAttribute('aria-expanded',String(!p.hidden));
+$('#room-toggle').onclick=chooseServer;
+$('#change-server').onclick=chooseServer;
+$('#listed').onchange=()=>$('#room-name').hidden=!$<HTMLInputElement>('#listed').checked;
+$('#options').onclick=()=>setView('settings');
+$('#pause-options').onclick=()=>setView('pausedSettings');
+$('#done').onclick=done;
+$('#resume').onclick=()=>setView('play');
+$('#quit').onclick=()=>{if(link)exitRoom();else setView('home');};
+$('#screen').onclick=$('#fullscreen').onclick=async()=>{
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  }catch{hint('当前浏览器不支持全屏，可尝试 F11。');}
 };
+document.addEventListener('fullscreenchange',()=>{
+  $('#fullscreen span').textContent=document.fullscreenElement?'退出全屏':'全屏';
+  if(!document.fullscreenElement&&view==='play')setView('pause');
+});
 $('#create-room').onclick=()=>openRoom(true);
 $('#join-room').onclick=()=>openRoom(false);
 $('#room-code').addEventListener('keydown',e=>{if((e as KeyboardEvent).key==='Enter'){e.preventDefault();openRoom(false);}});
 $('#room-code').addEventListener('focus',()=>{down.clear();sendLocalInput(performance.now(),true);});
-$('#leave-room').onclick=()=>{const old=link;leaveOnline();old?.close();status('已离开房间，可继续本地游戏。');};
+$('#leave-room').onclick=exitRoom;
 $('#copy-code').onclick=async()=>{
   const field=$<HTMLInputElement>('#share-code');
   try{await navigator.clipboard.writeText(field.value);status('邀请码已复制。');}
@@ -214,16 +283,19 @@ $('#copy-link').onclick=async()=>{
   try{await navigator.clipboard.writeText(field.value);status('已复制邀请链接，包含服务器地址和邀请码。');}
   catch{field.hidden=false;field.focus();field.select();status('已选中邀请链接，按 ⌘C 或 Ctrl+C 复制。');}
 };
-$('#restart').onclick=()=>{restart();focusArena();};
+$('#restart').onclick=()=>{setView('play');restart();};
 $('#next-round').onclick=()=>{restart();focusArena();};
-$('#reset').onclick=()=>{restart(true);focusArena();};
-$('#debug').onclick=()=>{flipDebug();focusArena();};
+$('#reset').onclick=()=>{
+  modeScores.local=[0,0];modeScores.solo=[0,0];gameState.score=[0,0];
+  restart(true);ui();hint('比分已清零');
+};
+$('#debug').onclick=flipDebug;
 $('#sound').onclick=()=>{
   muted=!muted;
   if(muted)for(const pool of soundPool.values())for(const clip of pool)clip.pause();
   else sfx({kind:'sound',sound:'pickup'});
   $('#sound').textContent=muted?'声音：关':'声音：开';
-  $('#sound').setAttribute('aria-pressed',String(!muted));focusArena();
+  $('#sound').setAttribute('aria-pressed',String(!muted));
 };
 function sfx(e:GameEvent){
   if(muted||!e.sound)return;
@@ -448,6 +520,7 @@ class Arena extends Phaser.Scene{
     }
   }
   update(_t:number,delta:number){
+    if(view!=='play'&&(mySeat===null||remoteWaiting))return;
     this.presentation.advance(delta);
     clock.frame(delta/1000,()=>{
       for(const m of marks)m.frames--;
@@ -472,6 +545,6 @@ class Arena extends Phaser.Scene{
     this.draw();
   }
 }
-controls();ui();lobbyButtons();
+controls();ui();lobbyButtons();setView(view);
 new Phaser.Game({type:Phaser.CANVAS,width:arenaMap.width,height:arenaMap.height,parent:'arena',scene:Arena,transparent:false,backgroundColor:'#f4ead0',banner:false,scale:{mode:Phaser.Scale.NONE}});
 

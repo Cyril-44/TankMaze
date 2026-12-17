@@ -3,13 +3,13 @@ import { randomInt, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CFG, DT, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
-import { nextMaze } from '../packages/core/src/maze.ts';
+import { fittedMaze } from '../packages/core/src/maze.ts';
 
 const V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
-export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()=>performance.now(),selectMap=nextMaze}={}){
+export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()=>performance.now(),selectMap=fittedMaze,discovery=true}={}){
   if(!pagesOrigin)throw Error('Missing frontend origin');
   const rooms=new Map(), sessions=new Map();
   const http=createServer((req,res)=>{
@@ -84,13 +84,23 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
       case 'ping': {
         let players=0;
         for(const session of sessions.values())if(session.room)players++;
-        send(s.ws,{type:'pong',name,players,rooms:rooms.size,maxPlayers:40});
+        const info={type:'pong',name,players,rooms:rooms.size,maxPlayers:40};
+        if(m.list===true){
+          info.discovery=discovery;
+          info.openRooms=discovery?Array.from(rooms.values())
+            .filter(r=>r.listed&&r.seats.some(p=>!p))
+            .map(r=>({code:r.code,name:r.name})):[];
+        }
+        send(s.ws,info);
         return;
       }
       case 'create': {
         if(s.room)return fail(s,'already_in_room');
         if(rooms.size>=20)return fail(s,'server_full');
-        const code=uniqueCode(),r={code,seats:[null,null],ready:new Set(),round:0,score:[0,0],game:null,events:[],nextRoundAt:null};
+        const code=uniqueCode(),r={code,
+          listed:discovery&&m.listed===true,
+          name:typeof m.name==='string'?m.name.replace(/[\p{C}]/gu,'').trim().slice(0,24):'',
+          seats:[null,null],ready:new Set(),round:0,score:[0,0],game:null,events:[],nextRoundAt:null};
         rooms.set(code,r);enter(s,r,0,m.compact===true);return;
       }
       case 'join': {

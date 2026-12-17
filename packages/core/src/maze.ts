@@ -51,3 +51,15 @@ export function nextMaze(seed:number,previous?:MapData){
   while(layoutKey(map)===key)map=generateMaze(++seed);
   return map;
 }
+
+// Keep the original maze generator and choose a layout close to the display ratio.
+export function fittedMaze(seed:number,previous?:MapData,ratio=1.65){
+  const target=Math.max(.45,Math.min(2.8,ratio));
+  let best=nextMaze(seed,previous);
+  const error=(m:MapData)=>Math.abs(Math.log((m.width/m.height)/target));
+  for(let i=1;i<48&&error(best)>.065;i++){
+    const candidate=nextMaze((seed+i)>>>0,previous);
+    if(error(candidate)<error(best))best=candidate;
+  }
+  return best;
+}

@@ -133,3 +133,30 @@ test('Pages origin is exact; compact clients get one map per round, including re
    assert.ok((await c.wait(state(3))).game.map.walls.length);
  }finally{await app.close();}
 });
+
+test('discovery is opt-in per room, hides full rooms, and can be disabled by operator',async()=>{
+ for(const discovery of [true,false]){
+  const app=makeServer({pagesOrigin:'http://127.0.0.1:5173',autoTick:false,discovery});
+  await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+  const base='http://127.0.0.1:'+app.http.address().port;
+  try{
+   const a=client(base),b=client(base),probe=client(base),hidden=client(base);
+   await Promise.all([a.open,b.open,probe.open,hidden.open]);
+   async function listing(){
+     probe.send({type:'ping',list:true});
+     const msg=await probe.wait(is('pong'));assert.equal(msg.discovery,discovery);
+     return msg.openRooms;
+   }
+   hidden.send({type:'create'});await hidden.wait(is('joined'));
+   assert.deepEqual(await listing(),[]);
+   a.send({type:'create',listed:true,name:'  周末  '});
+   const {code}=await a.wait(is('joined'));await a.wait(is('waiting'));
+   const expected=discovery?[{code,name:'周末'}]:[];
+   assert.deepEqual(await listing(),expected);
+   b.send({type:'join',code});await b.wait(is('joined'));
+   assert.deepEqual(await listing(),[]);
+   await b.close();await a.wait(is('waiting'));assert.deepEqual(await listing(),expected);
+   await a.close();await pause();assert.deepEqual(await listing(),[]);
+  }finally{await app.close();}
+ }
+});
