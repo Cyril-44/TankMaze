@@ -2,34 +2,60 @@ import { PACKET_VERSION, PacketStream, decodeInputPacket } from '../packages/cor
 import { flashStep } from '../packages/core/src/classic-motion.ts';
 import { cleanChat, validRadio } from '../packages/core/src/comms.ts';
 import { createServer } from 'node:http';
-import { randomInt, randomBytes } from 'node:crypto';
+import { randomInt, randomBytes, createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer, WebSocket } from 'ws';
-import { CFG, DT, MAX_ROOM_PLAYERS, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
+import { CFG, DT, HZ, MAX_ROOM_PLAYERS, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
 import { generateMaze, openSpawn } from '../packages/core/src/maze.ts';
 
 const MAX_PLAYERS=40, V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
-export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()=>performance.now(),selectMap=generateMaze,discovery=true}={}){
-  if(!pagesOrigin)throw Error('Missing frontend origin');
-  const rooms=new Map(), sessions=new Map();
+// One public listener. Only the exact game and health routes are forwarded.
+export function publicHttp(resolve){
   const http=createServer((req,res)=>{
-    const path=req.url?.split('?')[0];
-    if(path==='/healthz'&&req.method==='GET'){
+    const path=req.url.split('?')[0];
+    if(req.method==='GET'&&!path.startsWith('//')&&path.endsWith('/healthz')&&resolve(path.slice(0,-8)||'/')){
       res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'});res.end('ok');return;
     }
     res.writeHead(404,{'Content-Type':'text/plain'});res.end('Not found');
   });
-  const wss=new WebSocketServer({noServer:true,maxPayload:1024,perMessageDeflate:false});
   http.on('upgrade',(req,socket,head)=>{
-    const origin=req.headers.origin;
-    if(req.url!=='/ws'||origin!==pagesOrigin){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
-    // Allow a few short status queries even when all player seats are taken.
-    if(sessions.size>=MAX_PLAYERS+8){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
-    wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
+    const path=req.url;
+    const route=path.endsWith('/ws')?path.slice(0,-3)||'/':path;
+    const realm=resolve(route);
+    if(!realm||path==='/'||path.startsWith('//')){
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');return;
+    }
+    realm.upgrade(req,socket,head);
   });
+  return http;
+}
+
+// Standalone host used by embedders and the protocol tests.
+export function makeServer({name='坦克迷宫',pagesOrigin,discovery=true,...options}={}){
+  if(!pagesOrigin)throw Error('Missing frontend origin');
+  const realm=createRealm({name,origins:[pagesOrigin],discovery,bans:[]},options);
+  const http=publicHttp(path=>path==='/'?realm:null);
+  return {http,step:realm.step,async close(){
+    await realm.close();
+    if(http.listening)await new Promise(resolve=>http.close(resolve));
+  }};
+}
+
+const hash=value=>createHash('sha256').update(value).digest('hex');
+const uniqueId=()=>randomBytes(8).toString('hex');
+export function createRealm(config,{autoTick=true,now=()=>performance.now(),selectMap=generateMaze,
+  clientIP=req=>req.socket.remoteAddress}={}){
+  const rooms=new Map(), sessions=new Map();
+  const wss=new WebSocketServer({noServer:true,maxPayload:1024,perMessageDeflate:false});
+  function upgrade(req,socket,head){
+    const origin=req.headers.origin;
+    if(!config.origins.includes(origin)){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
+    if(sessions.size>=MAX_PLAYERS+8){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
+    wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,origin,clientIP(req)));
+  }
   const sendFrame=(ws,frame)=>{
     if(ws?.readyState!==WebSocket.OPEN)return;
     if(ws.bufferedAmount>256*1024){ws.close(1013,'Slow connection');return;}
@@ -93,7 +119,6 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
   }
   function enter(s,r,seat,m){
     r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();s.compact=m.compact===true;s.mapRound=-1;
-    s.nick=typeof m.nick==='string'?Array.from(m.nick.replace(/[\p{C}]/gu,'').trim()).slice(0,12).join(''):'';
     s.chatTimes=[];s.packets=m.packets===PACKET_VERSION;s.resyncAt=-Infinity;
     send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length,chat:true,...(s.packets?{packets:PACKET_VERSION}:{})});
     if(!r.game){
@@ -146,6 +171,12 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
       m=binary?{v:V,...decodeInputPacket(data)}:JSON.parse(data.toString());
     }catch{return fail(s,'invalid_message');}
     if(!m||typeof m!=='object'||m.v!==V||typeof m.type!=='string')return fail(s,'invalid_message');
+    if(!s.room&&(m.type==='create'||m.type==='join')){
+      s.nick=typeof m.nick==='string'?Array.from(m.nick.replace(/[\p{C}]/gu,'').trim()).slice(0,12).join(''):'';
+      s.device=typeof m.device==='string'&&/^[a-f0-9]{32}$/.test(m.device)?m.device:null;
+      if(isBanned(s))return disconnect(s,'banned');
+    }
+    const {name,discovery}=config;
     switch(m.type){
       case 'ping': {
         const players=online(),modern=Number.isInteger(m.maxSeats)&&m.maxSeats>2;
@@ -165,7 +196,7 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
         if(rooms.size>=20||online()>=MAX_PLAYERS)return fail(s,'server_full');
         const capacity=m.capacity??2;
         if(!Number.isInteger(capacity)||capacity<2||capacity>MAX_ROOM_PLAYERS)return fail(s,'invalid_message');
-        const code=uniqueCode(),r={code,
+        const code=uniqueCode(),r={code,id:uniqueId(),created:Date.now(),
           listed:discovery&&m.listed===true,
           name:typeof m.name==='string'?m.name.replace(/[\p{C}]/gu,'').trim().slice(0,24):'',
           seats:Array(capacity).fill(null),stats:Array(capacity).fill(null),playing:new Set(),ready:new Set(),round:0,score:Array(capacity).fill(0),game:null,events:[],nextRoundAt:null};
@@ -232,11 +263,11 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
       default:return fail(s,'invalid_message');
     }
   }
-  wss.on('connection',ws=>{
-    const s={ws,room:null,seat:-1,input:zero(),alive:true,rate:0,rateAt:now()};
+  wss.on('connection',(ws,origin,ip)=>{
+    const s={ws,id:uniqueId(),origin,ip,room:null,seat:-1,input:zero(),alive:true,rate:0,rateAt:now()};
     const timeout=setTimeout(()=>{if(!s.room)ws.terminate();},10000);
     ws.once('close',()=>clearTimeout(timeout));
-    sessions.set(ws,s);ws.on('message',(data,binary)=>receive(s,data,binary));
+    sessions.set(ws,s);ws.on('message',(data,binary)=>{if(!s.removed)receive(s,data,binary);});
     ws.on('pong',()=>s.alive=true);
     ws.on('error',()=>ws.terminate());
     ws.on('close',()=>{leave(s);sessions.delete(ws);});
@@ -272,12 +303,72 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
       if(!s.alive){s.ws.terminate();continue;}s.alive=false;s.ws.ping();
     }
   },15000);
-  return {http,step,close:async()=>{
-    if(timer)clearInterval(timer);
-    clearInterval(heartbeat);
-    for(const ws of sessions.keys())ws.terminate();
-    await new Promise(resolve=>wss.close(()=>resolve()));
-    if(http.listening)await new Promise(resolve=>http.close(()=>resolve()));
-  }};
+  function disconnect(s,reason){
+    if(s.removed)return;
+    s.removed=true;
+    fail(s,reason);leave(s);s.ws.close(4001,reason);
+  }
+  function isBanned(s){
+    if(!config.bans.length)return false;
+    const keys={};
+    return config.bans.some(({kind,key})=>s[kind]&&(keys[kind]??=hash(s[kind]))===key);
+  }
+  function apply(next){
+    config=next;
+    for(const s of sessions.values()){
+      if(!config.origins.includes(s.origin))disconnect(s,'origin_removed');
+      else if(s.room&&isBanned(s))disconnect(s,'banned');
+    }
+  }
+  function lookup(id){
+    const room=[...rooms.values()].find(r=>r.id===id);
+    if(!room)throw Error('该房间已关闭，请刷新。');
+    return room;
+  }
+  function moderate({action,room,player,kind}){
+    const r=lookup(room);
+    if(action==='close'){
+      for(const s of r.seats.slice())if(s)disconnect(s,'room_closed');
+      return;
+    }
+    const s=r.seats.find(p=>p?.id===player);
+    if(!s)throw Error('该玩家已离开，操作已取消。');
+    if(action==='kick'){disconnect(s,'kicked');return;}
+    if(!['device','ip','nick'].includes(kind)||!s[kind])throw Error('该玩家不支持此封禁方式。');
+    return {id:uniqueId(),kind,key:hash(s[kind]),nick:s.nick||'玩家 '+(s.seat+1),at:Date.now()};
+  }
+  function describe(r,detail){
+    const g=r.game;
+    const info={id:r.id,code:r.code,name:r.name,created:r.created,listed:config.discovery&&r.listed,
+      capacity:r.seats.length,count:count(r),round:r.round,ready:r.ready.size,
+      phase:!g?'等待中':g.result!==null?'已结束':g.settleAt!==null?'结算中':'对战中'};
+    if(!detail)return info;
+    info.players=r.seats.flatMap((p,i)=>{
+      if(!p)return [];
+      const tank=g?.tanks[i],stats=r.stats[i];
+      return [{id:p.id,seat:i+1,nick:p.nick||'玩家 '+(i+1),origin:p.origin,
+        kinds:[...(p.device?['device']:[]),...(p.ip?['ip']:[]),...(p.nick?['nick']:[])],
+        state:!g?'等待':!r.playing.has(i)?'候场':tank.alive?'存活':'出局',
+        kills:stats?.kills??0,deaths:stats?.deaths??0,score:g?.score[i]??r.score[i],
+        weapon:tank?.equipment?.kind??'bullet',ready:r.ready.has(i)}];
+    });
+    if(g){
+      const {width,height,cell,walls}=g.map;
+      info.match={seconds:Math.floor(g.tick/HZ),result:g.result,width,height,cell,walls,
+        tanks:g.tanks.filter(t=>t.alive).map(({id,x,y,angle})=>({id,x,y,angle})),
+        balls:g.balls.map(b=>[b.x,b.y]),crates:g.arsenal.crates.map(c=>[c.x,c.y])};
+    }
+    return info;
+  }
+  return {upgrade,step,apply,moderate,online,
+    rooms:()=>Array.from(rooms.values(),r=>describe(r,false)),
+    inspect:id=>describe(lookup(id),true),
+    shutdown(reason){for(const s of sessions.values())disconnect(s,reason);},
+    close:async()=>{
+      if(timer)clearInterval(timer);
+      clearInterval(heartbeat);
+      for(const ws of sessions.keys())ws.terminate();
+      await new Promise(resolve=>wss.close(()=>resolve()));
+    }
+  };
 }
-

@@ -18,10 +18,17 @@ export function endpoint(raw:string){
   if(url.protocol==='http:')url.protocol='ws:';
   if(url.protocol!=='wss:'&&!(location.protocol==='http:'&&url.protocol==='ws:'))
     throw Error('HTTPS 页面需要使用 WSS 地址。');
-  if(!url.hostname||url.port==='0'||!['/','/ws'].includes(url.pathname)||url.username||url.password)
-    throw Error('只需填写域名和可选端口，路径应为 /ws。');
-  url.pathname='/ws';
+  const path=url.pathname.replace(/\/$/,'').replace(/\/ws$/,'');
+  if(!url.hostname||url.port==='0'||url.username||url.password||/\/\.{1,2}(?:\/|$)|%/.test(value)
+      ||path&&(!/^\/[A-Za-z0-9_-]{1,32}$/.test(path)||path==='/ws'||path==='/healthz'))
+    throw Error('请填写域名或子服地址，例如 tank.example.com/server1。');
+  url.pathname=path+'/ws';
   return url.href;
+}
+
+function addressLabel(value:string){
+  const url=new URL(value);
+  return url.host+url.pathname.replace(/\/ws$/,'');
 }
 
 function probe(url:string,done:(s:Status)=>void,signal:AbortSignal){
@@ -101,7 +108,7 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
   }
   function show(){
     el('current-name').textContent=current.name;
-    el('current-address').textContent=new URL(current.url).host;
+    el('current-address').textContent=addressLabel(current.url);
     const status=statuses.get(current.url);
     paint(el('current-status'),status);
     if(!actions.open){
@@ -126,7 +133,7 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
   function roomDialog(entry:Entry,create:boolean,code=''){
     select(entry);
     el('action-title').textContent=create?'创建房间':'加入房间';
-    el('action-host').textContent=entry.name+' · '+new URL(entry.url).host;
+    el('action-host').textContent=entry.name+' · '+addressLabel(entry.url);
     el('create-form').hidden=!create;
     el('join-form').hidden=create;
     room.value=code;
@@ -244,7 +251,7 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
       button.setAttribute('aria-current',String(selected));
       button.innerHTML='<i class="caret"></i><svg viewBox="0 0 20 18" aria-hidden="true"><path fill="#101f28" d="M0 1h20v16H0z"/><path fill="currentColor" d="M1 2h18v6H1zM1 10h18v6H1z"/><path fill="#153741" d="M3 4h8v2H3zM3 12h8v2H3z"/><path fill="#fff9c7" d="M15 4h2v2h-2zM15 12h2v2h-2z"/></svg><span class="endpoint"><b></b><span></span></span><span class="signal"></span>';
       button.querySelector('b')!.textContent=entry.name;
-      button.querySelector('.endpoint span')!.textContent=new URL(entry.url).host;
+      button.querySelector('.endpoint span')!.textContent=addressLabel(entry.url);
       const signal=button.querySelector<HTMLElement>('.signal')!;
       button.onclick=()=>toggle(entry,!expanded.has(entry.url));
       button.onkeydown=e=>{
@@ -334,7 +341,7 @@ export function serverPicker(notice:(text:string)=>void,onSelect:()=>void,onJoin
     try{
       const url=endpoint(address.value);
       const existing=hosts().find(s=>s.url===url);
-      let entry={url,name:name.value.trim()||new URL(url).host};
+      let entry={url,name:name.value.trim()||addressLabel(url)};
       if(direct){
         if(existing)entry=existing;
         else{

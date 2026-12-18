@@ -13,6 +13,20 @@ export type HostMessage =
 type WireState={v:1;type:'state';game:Omit<Game,'map'>&{map?:MapData};round:number;ready:number};
 type WireMessage=Exclude<HostMessage,{type:'state'}>|WireState|(Omit<SnapshotPacket,'game'>&{game:WireState['game']});
 type Lobby=({type:'create';capacity:number;listed?:boolean;name?:string}|{type:'join';code:string})&{nick:string};
+// Separate random identities per game endpoint. Never expose the key in
+// an invitation, server probe or roster, and tolerate blocked storage.
+const sessionIds=new Map<string,string>();
+function deviceId(url:string){
+  const key='tank-player-v1:'+url;
+  let id=sessionIds.get(key);
+  try{id=localStorage.getItem(key)??id;}catch{}
+  if(!id||!/^[a-f0-9]{32}$/.test(id)){
+    id=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    try{localStorage.setItem(key,id);}catch{}
+  }
+  sessionIds.set(key,id);
+  return id;
+}
 export class RoomLink {
   private ws:WebSocket;
   private seq=0;
@@ -29,7 +43,7 @@ export class RoomLink {
     this.ws.binaryType='arraybuffer';
     const timeout=setTimeout(()=>{this.ws.close();onClose();},8000);
     this.ws.addEventListener('close',()=>clearTimeout(timeout));
-    this.ws.addEventListener('open',()=>this.send({...action,maxSeats:MAX_ROOM_PLAYERS,compact:true,packets:PACKET_VERSION}));
+    this.ws.addEventListener('open',()=>this.send({...action,device:deviceId(url),maxSeats:MAX_ROOM_PLAYERS,compact:true,packets:PACKET_VERSION}));
     this.ws.addEventListener('message',e=>{
       this.rx+=e.data instanceof ArrayBuffer?e.data.byteLength:e.data.length;
       if(e.data instanceof ArrayBuffer){

@@ -60,7 +60,7 @@
   昵称<input id="home-nick" placeholder="使用默认名" maxlength="12" autocomplete="off" spellcheck="false" enterkeyhint="done">
   <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11 1h2v1h1v1h1v2h-2v2h-2v2H9v2H7v2H5v1H2v-3h1V9h2V7h2V5h2V3h2z"/><path fill="#20353c" d="M9 4h1v1h1v1h1v1h-1V6h-1V5H9zM3 11h1v1h1v1H3z"/></svg>
 </label></nav>
-<div id="foot"><span>Tank Maze　v0.9.2</span><span>Esc　游戏菜单</span></div></section>
+<div id="foot"><span>Tank Maze　v1.0.0</span><span>Esc　游戏菜单</span></div></section>
 <section id="room-panel" aria-label="多人游戏" hidden>
   <div id="browser-list">
     <header class="browser-head"><div class="wrap">
@@ -101,8 +101,8 @@
   <h2 id="browser-title">添加服务器</h2>
   <form id="server-form">
     <label id="name-label">服务器名称<input id="server-name" maxlength="40" placeholder="例如，周末对战" autocomplete="off"></label>
-    <label>服务器地址<input id="server-address" maxlength="320" required placeholder="例如，tank.example.com" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-    <p>填写域名或完整的 HTTPS / WSS 地址。只连接你信任的服务器。</p>
+    <label>服务器地址<input id="server-address" maxlength="320" required placeholder="例如，tank.example.com/server1" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <p>填写域名、子服路径或完整的 HTTPS / WSS 地址，例如 tank.example.com/server1。只连接你信任的服务器。</p>
     <p id="address-error" role="alert"></p>
     <footer><button class="action" id="confirm-server" type="submit">保存并选用</button><button class="quiet" id="cancel-edit" type="button">取消</button></footer>
   </form>

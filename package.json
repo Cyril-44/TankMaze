@@ -1,6 +1,6 @@
 {
   "name": "tank-trouble",
-  "version": "0.9.2",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "preview": "vite preview --outDir dist/frontend --host 127.0.0.1 --port 5173 --strictPort",
     "serve": "node server/serve.mjs",
     "serve:proxy": "node server/serve.mjs --proxy",
-    "test:online": "node --test server/online.test.mjs"
+    "test:online": "node --test server/online.test.mjs server/fleet.test.mjs"
   },
   "dependencies": {
     "phaser": "3.90.0",

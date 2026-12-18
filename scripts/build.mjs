@@ -9,7 +9,9 @@ await mkdir('dist/backend',{recursive:true});
 const html=shell.replace('<script type="module" src="/apps/web/main.ts"></script>',()=>'<script>'+bundled+'</script>');
 await writeFile('dist/frontend/index.html',html);
 await writeFile('dist/frontend/.nojekyll','');
-await build({entryPoints:['server/serve.mjs'],outfile:'dist/backend/host.mjs',bundle:true,platform:'node',target:'node22',format:'esm',
+const assets={};
+for(const file of ['index.html','app.js','style.css'])assets[file]=await readFile('server/admin/'+file,'utf8');
+await build({define:{__ADMIN_ASSETS__:JSON.stringify(assets)},entryPoints:['server/serve.mjs'],outfile:'dist/backend/host.mjs',bundle:true,platform:'node',target:'node22',format:'esm',
   legalComments:'inline',banner:{js:"import {createRequire as __bundleCreateRequire} from 'node:module';const require=__bundleCreateRequire(import.meta.url);"}});
 for(const [dir,file] of [['frontend','PHASER'],['backend','WS']]){
   await writeFile('dist/'+dir+'/LICENSE-'+file+'.txt',await readFile('licenses/'+file+'-LICENSE.txt'));

@@ -166,7 +166,9 @@ assert.equal(nodes.get('room-nick').value,'星空');
 editNick('room-nick','银河');
 assert.equal(storage.get('tank-nickname-v1'),'银河');
 nodes.get('create-form').onsubmit({preventDefault(){}});mock.emit('open');
-assert.deepEqual(mock.sent.pop(),{v:1,type:'create',capacity:2,nick:'银河',listed:false,name:'',maxSeats:16,compact:true,packets:1});
+const {device,...createPacket}=mock.sent.pop();
+assert.match(device,/^[a-f0-9]{32}$/);
+assert.deepEqual(createPacket,{v:1,type:'create',capacity:2,nick:'银河',listed:false,name:'',maxSeats:16,compact:true,packets:1});
 mock.emit('message',{v:1,type:'joined',code:'ABC234',seat:0,chat:true});
 assert.equal(nodes.get('share-code').value,'ABC234');
 assert.equal(nodes.get('match-state').textContent,'等待玩家');
@@ -259,3 +261,17 @@ globalThis.setInterval=(...args)=>schedule(...args).unref();
 nodes.get('leave-room').onclick();assert.equal(nodes.get('play-mode').textContent,'本地双人');
 globalThis.setInterval=schedule;
 console.log('Offline shell and mocked UI passed: draw, keys, overlay, local restart, online create, input, rematch, leave.');
+
+// The picker, favourites, directory and invitation parser all use endpoint().
+const picker=await build({entryPoints:['apps/web/servers.ts'],bundle:true,write:false,format:'cjs'});
+const mod={exports:{}};
+new Function('module','exports',picker.outputFiles[0].text)(mod,mod.exports);
+const parse=mod.exports.endpoint;
+assert.equal(parse('127.0.0.1:4173/server1'),'ws://127.0.0.1:4173/server1/ws');
+assert.equal(parse('https://example.com/'),'wss://example.com/ws');
+for(const raw of ['example.com/duel','example.com/duel/','https://example.com/duel/ws','wss://example.com/duel/ws/']){
+  assert.equal(parse(raw),'wss://example.com/duel/ws');
+}
+for(const raw of ['example.com/a/b','example.com/healthz','example.com/ws/ws','example.com/../ws','example.com/%2Fws','example.com/a?b']){
+  assert.throws(()=>parse(raw));
+}

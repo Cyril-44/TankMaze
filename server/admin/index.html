@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>坦克迷宫 · 服务端控制台</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 36 30" aria-hidden="true"><path fill="#92ebba" d="M8 3h12v4h4v3h11v4H6V7h2zM3 16h24v3h3v7h-3v2H3v-2H0v-7h3z"/><path fill="#162822" d="M5 20h4v4H5zm8 0h4v4h-4zm8 0h4v4h-4z"/></svg>坦克迷宫 <span>服务端控制台</span></div>
+  <div class="status"><span id="sync">正在连接</span><button id="refresh">刷新</button></div>
+</header>
+<div id="error" role="alert" hidden></div>
+<div class="layout" hidden>
+  <aside><div class="row"><h2>子服务器 <small id="total"></small></h2><button class="add" id="add" aria-label="新建子服">＋ 新建</button></div>
+    <nav id="servers"></nav>
+    <div class="foot">本机管理 · 127.0.0.1</div>
+  </aside>
+  <main>
+    <section class="heading"><div><div class="title"><h1 id="name"></h1><span id="state"></span></div><div class="meta"><code id="path"></code><span id="summary"></span></div></div>
+      <button id="edit">子服设置</button>
+    </section>
+    <div class="tabs"><button data-tab="rooms" class="active">房间管理</button><button data-tab="bans">封禁名单 <span id="bancount"></span></button></div>
+    <div id="rooms">
+      <section class="panel"><div class="row panelhead"><h2>房间列表</h2><span id="roomcount"></span></div><div id="list"></div></section>
+      <section class="panel" id="detail">
+        <div class="row panelhead"><h2 id="roomtitle"></h2><button id="closeRoom" class="danger">关闭房间</button></div>
+        <div id="match">
+          <div class="preview"><canvas width="720" height="420" aria-label="对局实时地图"></canvas><span id="waiting">等待玩家加入</span></div>
+          <div id="stats"></div>
+        </div>
+        <div class="scroll"><table><thead><tr><th>玩家</th><th>状态</th><th>击杀 / 死亡</th><th>得分</th><th>操作</th></tr></thead><tbody id="players"></tbody></table></div>
+      </section>
+    </div>
+    <section id="bans" class="panel" hidden><div class="row panelhead"><h2>当前子服的封禁记录</h2></div><div id="banlist"></div></section>
+    <section class="panel sources"><div class="row"><h2>允许的前端来源</h2><button id="origins">编辑来源</button></div><div id="allowed"></div></section>
+  </main>
+</div>
+<dialog id="editor">
+  <form id="settings">
+    <div class="row"><h2 id="editTitle">子服设置</h2><button type="button" class="cancel" aria-label="关闭">×</button></div>
+    <label>名称<input id="serverName" maxlength="40" required placeholder="例如，周末混战"></label>
+    <label>连接路径<input id="route" required maxlength="33" placeholder="/server1" spellcheck="false"></label>
+    <small>例如 /server1，玩家填写 域名/server1。默认服使用 /。</small>
+    <label>允许的前端来源（每行一个）<textarea id="allowedInput" rows="4" required spellcheck="false" placeholder="https://example.com"></textarea></label>
+    <small id="sourceHelp"></small>
+    <div class="checks"><label><input id="enabled" type="checkbox"> 启用子服</label><label><input id="discovery" type="checkbox"> 公开房间发现</label></div>
+    <p class="err" role="alert"></p>
+    <footer><button type="button" class="danger" id="remove">删除子服</button><button type="button" class="cancel">取消</button><button class="primary">保存</button></footer>
+  </form>
+</dialog>
+<dialog id="confirm">
+  <form id="decision">
+    <h2 id="actionTitle"></h2><p id="explain"></p>
+    <label id="kindLabel">封禁范围<select id="kind"></select></label>
+    <p id="impact"></p><p class="err" role="alert"></p>
+    <footer><button type="button" class="cancel">取消</button><button id="accept" class="primary">确认</button></footer>
+  </form>
+</dialog>
+<div role="status" id="toast" hidden></div>
+</body></html>

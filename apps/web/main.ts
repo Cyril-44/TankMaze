@@ -37,6 +37,7 @@ const nickname=bindNickname();
 const playerName=(seat:number)=>mySeat===null&&offlineMode==='solo'
   ?seat===1?'陪练':nickname()||names[seat]
   :roster[seat]?.nick||names[seat];
+const disconnects:Record<string,string>={kicked:'管理员已将你移出房间。',banned:'你已被此子服封禁。',room_closed:'管理员已关闭该房间。',server_closed:'管理员已停用或迁移此子服。',origin_removed:'此子服已停止接受当前网站的连接。'};
 const messages:Record<string,string>={missing_room:'找不到这个房间，检查邀请码和服务器地址。',bad_code:'请输入 6 位邀请码。',room_full:'房间已满。',old_host:'这台服务器仅支持双人房，请更新后端或选择其他服务器。',server_full:'服务器人数或房间数已满。',invalid_message:'版本不匹配或消息无效。',invalid_input:'服务器拒绝了操作输入。'};
 
 let round=1, arenaMap=nextMaze(randomSeed()), roundPause=0, suspendedPause=0;
@@ -223,6 +224,9 @@ function netMessage(m:HostMessage){
   }
   if(m.type==='error'&&(m.reason==='chat_limit'||m.reason==='invalid_chat')){
     comms.notice(m.reason==='chat_limit'?'消息未发送，发言过快，请稍后再试。':'消息未发送，请检查内容或长度。',m.draft);return;
+  }
+  if(m.type==='error'&&Object.hasOwn(disconnects,m.reason)){
+    const old=link;leaveOnline();old?.close();status(disconnects[m.reason]);return;
   }
   if(m.type==='error'){status(messages[m.reason]??'操作没成功，请重试。');if(mySeat===null){const old=link;leaveOnline();old?.close();}return;}
   if(m.type==='roster'){roster=m.players;return;}
