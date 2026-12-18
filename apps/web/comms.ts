@@ -1,5 +1,6 @@
 import {CHAT_LIMIT,cleanChat,RADIO,validRadio} from '../../packages/core/src/comms';
 import type {RoomLink,RoomPost} from './room';
+import {chatPreview} from './chat-preview';
 import {hideBoard,tint} from './scoreboard';
 
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.querySelector<T>('#'+id)!;
@@ -56,32 +57,55 @@ export function roomComms(stopDriving:()=>void,focusGame:()=>void,notify:()=>voi
     el('radio-list').append(button);
   });
 
-  function append(row:HTMLElement){
-    const atEnd=log.scrollHeight-log.clientHeight-log.scrollTop<8;
-    log.append(row);
-    if(log.childElementCount>60)log.firstElementChild?.remove();
-    if(atEnd)log.scrollTop=log.scrollHeight;
-    latest.replaceChildren(row.cloneNode(true));
-  }
-  function receive(post:RoomPost,name:string){
-    const row=document.createElement('div'),sender=document.createElement('bdi');
+  type Line={post:RoomPost;name:string}|{notice:string};
+  function render(line:Line){
+    const row=document.createElement('div');
+    if('notice' in line){
+      row.className='notice';row.textContent=line.notice;return row;
+    }
+    const {post,name}=line;
+    const sender=document.createElement('bdi'),nick=document.createElement('span');
     row.style.setProperty('--player',tint(post.seat));
-    sender.className='sender';sender.textContent=(post.seat+1)+'P '+name;
-    row.append(sender);
+    sender.className='sender';sender.textContent=(post.seat+1)+'P';
+    nick.textContent=' '+name;sender.append(nick);row.append(sender);
     if(post.type==='radio'){
       const label=document.createElement('span');
       label.className='call';label.textContent='[无线电]';
       row.append(label,RADIO[post.id-1]);
-      notify();
     }else{
       const content=document.createElement('bdi');
       content.textContent=post.text;row.append(content);
     }
-    append(row);
+    return row;
+  }
+  const badge=el('chat-pending');
+  const preview=chatPreview<Line>(line=>{
+    if(line)latest.replaceChildren(render(line));
+    else latest.replaceChildren();
+  },waiting=>{
+    badge.hidden=!waiting;
+    badge.textContent=waiting?String(waiting):'';
+    badge.setAttribute('aria-label','还有 '+waiting+' 条消息等待显示');
+  });
+  function append(line:Line){
+    const atEnd=log.scrollHeight-log.clientHeight-log.scrollTop<8;
+    const row=render(line);
+    log.append(row);
+    if(log.childElementCount>60)log.firstElementChild?.remove();
+    if(atEnd){
+      log.scrollTop=log.scrollHeight;
+      if(!chat.hidden&&matchMedia('(prefers-reduced-motion: no-preference)').matches)
+        row.animate([{opacity:.4},{opacity:1}],{duration:140,easing:'ease-out'});
+    }
+    preview.push(line);
+  }
+  function receive(post:RoomPost,name:string){
+    if(post.type==='radio')notify();
+    append({post,name});
   }
   function notice(text:string,draft?:string){
     if(!input.value&&draft)input.value=cleanChat(draft);
-    const row=document.createElement('div');row.className='notice';row.textContent=text;append(row);
+    append({notice:text});
   }
   function key(e:KeyboardEvent){
     if(mode==='chat'){
@@ -119,7 +143,7 @@ export function roomComms(stopDriving:()=>void,focusGame:()=>void,notify:()=>voi
   return {key,release(code:string){if(code==='KeyT')openingKey=false;},close,receive,notice,active:()=>mode!==null,
     connect(link:RoomLink|null){
       close(false);connection=link;dock.hidden=!link;
-      input.value='';log.replaceChildren();latest.replaceChildren();
+      input.value='';log.replaceChildren();preview.clear();
     }
   };
 }

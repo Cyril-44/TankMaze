@@ -307,7 +307,7 @@ main:not([data-view=play]) :is(#round-overlay,#telemetry){display:none}
 /* Reserve the footer before measuring the HD canvas. Only expanded panels overlay play. */
 #arena:has(#comms:not([hidden])){--chat-height:clamp(31px,4.5vmin,42px)}
 #comms{
-  position:relative;display:flex;align-items:center;gap:.7em;height:var(--chat-height);
+  position:relative;display:flex;align-items:center;gap:.7em;height:var(--chat-height);container-type:inline-size;
   top:var(--rim);margin-inline:calc(-1 * var(--rim));padding:0 var(--rim);
   background:#192e36;box-shadow:inset 0 2px #49656a;font:600 clamp(12px,1.6vmin,15px)/1.4 system-ui;
 }
@@ -322,6 +322,25 @@ main:not([data-view=play]) :is(#round-overlay,#telemetry){display:none}
 #comms>button[aria-expanded=true] kbd,#radio-list button:hover kbd{background:var(--mint);color:#142931}
 #chat-latest{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:.9em;border-left:2px solid #456164}
 #chat-latest>div{overflow:hidden;text-overflow:ellipsis}
+#chat-pending{
+  flex:none;display:grid;place-items:center;border:1px solid #77bba6;color:#b4efd4;background:#203e3e;
+  border-radius:50%;min-width:1.8em;aspect-ratio:1;max-height:calc(var(--chat-height) - 4px);padding:0 .23em;
+  font:700 clamp(11px,1.4vmin,13px)/1 ui-monospace,monospace;font-variant-numeric:tabular-nums;
+}
+@keyframes chat-arrive{from{opacity:.35;transform:translateY(2px)}to{opacity:1;transform:translateY(0)}}
+@keyframes chat-expire{to{opacity:0}}
+@media(prefers-reduced-motion:no-preference){
+  #chat-latest>div{animation:chat-arrive 140ms ease-out,chat-expire 160ms 4840ms ease-in forwards}
+}
+@container (max-width:420px){
+  #chat-latest .sender span{display:none}
+  #chat-latest{padding-left:.5em}
+}
+@container (max-width:340px){
+  #comms>button{font-size:0;padding:0;gap:0}
+  #comms>button kbd{font-size:11px}
+  #chat-latest .call{display:none}
+}
 #chat-latest:empty{border:0}
 #comms .sender{color:color-mix(in srgb,var(--player) 65%,white);font-weight:800;margin-right:.6em}
 #comms .call,.notice{color:#ffdc88}

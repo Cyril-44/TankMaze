@@ -23,9 +23,10 @@
     </div>
     <div id="map-canvas"></div>
     <aside id="comms" aria-label="房间通讯" hidden>
-      <button id="open-chat" aria-controls="chat-panel" aria-keyshortcuts="T"><kbd>T</kbd>聊天</button>
-      <button id="open-radio" aria-controls="radio-panel" aria-keyshortcuts="B"><kbd>B</kbd>无线电</button>
-      <div id="chat-latest" role="status"></div>
+      <button id="open-chat" aria-label="聊天" aria-controls="chat-panel" aria-keyshortcuts="T"><kbd>T</kbd>聊天</button>
+      <button id="open-radio" aria-label="无线电" aria-controls="radio-panel" aria-keyshortcuts="B"><kbd>B</kbd>无线电</button>
+      <div id="chat-latest" role="status" aria-atomic="true"></div>
+      <span id="chat-pending" hidden></span>
       <section id="chat-panel" class="comms-panel" aria-label="房间聊天" hidden>
         <div class="comms-heading">
           <svg viewBox="0 0 18 16" aria-hidden="true"><path d="M0 0h18v12H7l-5 4v-4H0z" fill="currentColor"/><path d="M3 3h12v2H3zM3 7h8v2H3z" fill="#132d35"/></svg>
@@ -60,7 +61,7 @@
   昵称<input id="home-nick" placeholder="使用默认名" maxlength="12" autocomplete="off" spellcheck="false" enterkeyhint="done">
   <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11 1h2v1h1v1h1v2h-2v2h-2v2H9v2H7v2H5v1H2v-3h1V9h2V7h2V5h2V3h2z"/><path fill="#20353c" d="M9 4h1v1h1v1h1v1h-1V6h-1V5H9zM3 11h1v1h1v1H3z"/></svg>
 </label></nav>
-<div id="foot"><span>Tank Maze　v1.0.0</span><span>Esc　游戏菜单</span></div></section>
+<div id="foot"><span>Tank Maze　v1.0.1</span><span>Esc　游戏菜单</span></div></section>
 <section id="room-panel" aria-label="多人游戏" hidden>
   <div id="browser-list">
     <header class="browser-head"><div class="wrap">
