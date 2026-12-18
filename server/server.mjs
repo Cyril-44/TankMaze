@@ -6,13 +6,13 @@ import { randomInt, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CFG, DT, MAX_ROOM_PLAYERS, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
-import { fittedMaze, openSpawn } from '../packages/core/src/maze.ts';
+import { generateMaze, openSpawn } from '../packages/core/src/maze.ts';
 
 const MAX_PLAYERS=40, V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
-export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()=>performance.now(),selectMap=fittedMaze,discovery=true}={}){
+export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()=>performance.now(),selectMap=generateMaze,discovery=true}={}){
   if(!pagesOrigin)throw Error('Missing frontend origin');
   const rooms=new Map(), sessions=new Map();
   const http=createServer((req,res)=>{
@@ -80,7 +80,7 @@ export function makeServer({name='坦克迷宫',autoTick=true,pagesOrigin,now=()
     r.events=[];
   };
   function start(r){
-    const map=selectMap(seed(),r.game?.map,1.65,r.seats.length);
+    const map=selectMap(seed(),r.seats.length);
     r.nextRoundAt=null;
     r.game=r.game?newClassicRound(map,r.game):newGame(map,r.score);r.events=[];r.round++;r.ready.clear();
     r.playing.clear();r.locked=false;r.stream=null;

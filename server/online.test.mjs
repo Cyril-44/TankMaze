@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { CFG, makeMap } from '../packages/core/src/index.ts';
+import { generateMaze } from '../packages/core/src/maze.ts';
 import { makeServer } from './server.mjs';
 function client(base,origin='http://127.0.0.1:5173'){
   const ws=new WebSocket(base.replace('http:','ws:')+'/ws',{origin});
@@ -343,5 +344,35 @@ test('packet peers match legacy authority through joins, input expiry, votes, re
    const d=client(base);await d.open;d.send({type:'join',code,maxSeats:16,packets:1});
    const resumed=await c.wait(m=>is('snapshot')(m)&&m.round===3);
    assert.ok(resumed.game.map);assert.equal(resumed.game.tick,0);
+ }finally{await app.close();}
+});
+
+test('real rooms use unfiltered random maps shared by Packet and JSON clients on every start',async()=>{
+ const app=makeServer({pagesOrigin:'http://127.0.0.1:5173',autoTick:false});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ try{
+   for(const capacity of [2,8,16]){
+     const a=client(base);let b=client(base);
+     await Promise.all([a.open,b.open]);
+     a.send({type:'create',capacity,packets:1,compact:true});
+     const {code}=await a.wait(is('joined'));await a.wait(is('waiting'));
+     b.send({type:'join',code,maxSeats:16,compact:true});
+     for(let round=1;round<=8;round++){
+       if(round===5){
+         await b.close();await a.wait(is('waiting'));
+         b=client(base);await b.open;
+         b.send({type:'join',code,maxSeats:16,compact:true});
+       }else if(round>1){
+         a.send({type:'ready'});b.send({type:'ready'});
+       }
+       const {game:{map}}=await a.wait(m=>m.type==='snapshot'&&m.round===round);
+       const other=await b.wait(m=>state(round)(m)&&m.game.map);
+       assert.deepEqual(map,other.game.map);
+       assert.equal(map.spawns.length,capacity);
+       assert.deepEqual(map,JSON.parse(JSON.stringify(generateMaze(map.seed,capacity))));
+     }
+     await Promise.all([a.close(),b.close()]);
+   }
  }finally{await app.close();}
 });

@@ -25,10 +25,12 @@ export function generateMaze(seed:number,capacity=2):SeededMaze{
     v^=v+Math.imul(v^(v>>>7),v|61);
     return ((v^(v>>>14))>>>0)/4294967296;
   };
-  // Flash Classic's standard mode picks each dimension independently.
-  const cols=4+Math.floor(rand()*9),rows=4+Math.floor(rand()*7);
-  const COLS=capacity===2?cols:Math.max(cols,Math.ceil(Math.sqrt(capacity*11)));
-  const ROWS=capacity===2?rows:Math.max(rows,Math.ceil(COLS/1.7)),N=COLS*ROWS;
+  // Draw each axis independently. Reserve space for connected spawns
+  // without clamping random rolls to a single size in high-capacity rooms.
+  const minSide=capacity===2?4:Math.ceil(Math.sqrt(capacity*5));
+  const COLS=minSide+Math.floor(rand()*(capacity===2?9:7));
+  const ROWS=minSide+Math.floor(rand()*(capacity===2?7:6));
+  const N=COLS*ROWS;
   // Classic chooses one of four wall directions at each grid junction.
   const edges:Edge[]=[];
   for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){

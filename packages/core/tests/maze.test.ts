@@ -46,3 +46,18 @@ test('a seed is reproducible, but consecutive rounds reject the same wall layout
  assert.notEqual(layoutKey(a),layoutKey(nextMaze(12345,a)));
  assert.deepEqual(nextMaze(12345,a),nextMaze(12345,a));
 });
+
+test('room dimensions vary independently across all capacities, including square and portrait maps',()=>{
+ for(let capacity=2;capacity<=16;capacity++){
+   const sizes=new Set<string>(),shapes=new Set<number>();
+   for(let seed=0;seed<96;seed++){
+     const map=generateMaze(seed,capacity);
+     assert.equal(map.spawns.length,capacity);
+     assert.ok(map.playableCells!.length>=(capacity===2?4:4*capacity));
+     sizes.add(map.width+'x'+map.height);
+     shapes.add(Math.sign(map.width-map.height));
+   }
+   assert.ok(sizes.size>=25,'map variety at capacity '+capacity);
+   assert.equal(shapes.size,3);
+ }
+});
