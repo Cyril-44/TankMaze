@@ -64,6 +64,31 @@ node host.mjs --proxy https://wdwsy.github.io
 
 **4. 验收。** 用手机关闭 Wi-Fi，打开对应的公网健康检查地址（如 `https://你的花生壳域名/server1/healthz`）应看到 `ok`。后端根路径返回 404 属于正常行为。用两个浏览器打开前端网址，创建混战房并加入。按住 Tab 核对人数和昵称，分别按 T 和 B 发送消息，确认另一端收到。保持后端和花生壳运行，Ctrl+C 停服会清空房间。
 
+## Linux 与 WSL 用户级 systemd 常驻
+
+项目位于 `~/TankTrouble`，Node.js 22.18 或更新版本位于 `~/.local/bin`、`/usr/local/bin` 或 `/usr/bin` 时，可直接安装随包的用户服务。若已安装，无需重复操作。先停止手动启动的旧进程，避免占用 4173、4174。
+
+```sh
+mkdir -p ~/.config/systemd/user
+install -m 0644 ~/TankTrouble/backend/tanktrouble.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+loginctl enable-linger "$USER"
+systemctl --user enable --now tanktrouble.service
+```
+
+服务沿用普通模式和 `backend/tank-server.json`，支持同时允许 HTTP 与 HTTPS 来源。没有配置时只允许本地开发前端。游戏和管理端分别监听本机 4173、4174。通过隧道接入时不要按回环 IP 封禁玩家，以免影响所有人。若只允许 HTTPS 来源，可在服务文件中将 `node host.mjs` 改为 `node host.mjs --proxy`，重新安装服务文件、执行 `daemon-reload` 并重启服务。
+
+```sh
+systemctl --user status tanktrouble
+cat "$XDG_RUNTIME_DIR/tanktrouble/startup.log"   # 含本机管理链接，请勿分享
+journalctl --user -u tanktrouble -n 50 --no-pager
+systemctl --user restart tanktrouble             # 更新后端后执行，会中断对局
+```
+
+服务在进程退出 3 秒后尝试重启，60 秒内最多启动 8 次。排除连续启动失败的原因后，可执行 `systemctl --user reset-failed tanktrouble` 再启动。手动执行 `systemctl --user stop tanktrouble` 会保持停止，使用 `systemctl --user start tanktrouble` 恢复。取消常驻用 `systemctl --user disable --now tanktrouble`。用户驻留对该用户的其他服务也有效。
+
+WSL 发行版启动且 systemd 运行后，用户服务会自动启动。关闭终端不需要手动停服。若 WSL 实例被关闭或回收，服务会随之停止，直到发行版再次启动。此配置不负责在 Windows 开机时启动 WSL。
+
 ## 子服与管理
 
 ### 网页管理台
