@@ -168,7 +168,7 @@ assert.equal(storage.get('tank-nickname-v1'),'银河');
 nodes.get('create-form').onsubmit({preventDefault(){}});mock.emit('open');
 const {device,...createPacket}=mock.sent.pop();
 assert.match(device,/^[a-f0-9]{32}$/);
-assert.deepEqual(createPacket,{v:1,type:'create',capacity:2,nick:'银河',listed:false,name:'',maxSeats:16,compact:true,packets:1});
+assert.deepEqual(createPacket,{v:1,type:'create',capacity:2,nick:'银河',listed:false,name:'',maxSeats:16,compact:true,packets:1,seedVersion:1});
 mock.emit('message',{v:1,type:'joined',code:'ABC234',seat:0,chat:true});
 assert.equal(nodes.get('share-code').value,'ABC234');
 assert.equal(nodes.get('match-state').textContent,'等待玩家');

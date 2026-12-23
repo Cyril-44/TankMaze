@@ -1,3 +1,4 @@
+import {decodeRoundPacket,ROUND_PACKET,SEED_VERSION} from '../../packages/core/src/round-packet';
 import {PACKET_VERSION,PacketPlayer,encodeInputPacket,type SnapshotPacket,type ResyncPacket} from '../../packages/core/src/packets';
 import {cleanChat,validRadio} from '../../packages/core/src/comms';
 import {MAX_ROOM_PLAYERS,type Game,type Input,type MapData} from '../../packages/core/src/index';
@@ -43,13 +44,23 @@ export class RoomLink {
     this.ws.binaryType='arraybuffer';
     const timeout=setTimeout(()=>{this.ws.close();onClose();},8000);
     this.ws.addEventListener('close',()=>clearTimeout(timeout));
-    this.ws.addEventListener('open',()=>this.send({...action,device:deviceId(url),maxSeats:MAX_ROOM_PLAYERS,compact:true,packets:PACKET_VERSION}));
+    this.ws.addEventListener('open',()=>this.send({...action,device:deviceId(url),maxSeats:MAX_ROOM_PLAYERS,compact:true,packets:PACKET_VERSION,seedVersion:SEED_VERSION}));
     this.ws.addEventListener('message',e=>{
       this.rx+=e.data instanceof ArrayBuffer?e.data.byteLength:e.data.length;
       if(e.data instanceof ArrayBuffer){
+        const bytes=new Uint8Array(e.data);
+        if(bytes[0]===ROUND_PACKET){
+          let snap:SnapshotPacket;
+          try{snap=decodeRoundPacket(bytes);}
+          catch{this.resync(true);return;}
+          this.player=new PacketPlayer(snap);
+          this.map=snap.game.map;this.round=snap.round;this.syncing=false;
+          onMessage({v:1,type:'state',game:snap.game,round:snap.round,ready:0});
+          return;
+        }
         if(this.syncing||!this.player)return;
         let state;
-        try{state=this.player.apply(new Uint8Array(e.data));}
+        try{state=this.player.apply(bytes);}
         catch{this.resync();return;}
         onMessage(state);return;
       }
@@ -94,10 +105,10 @@ export class RoomLink {
     this.ws.addEventListener('close',onClose);
   }
   private send(payload:object){if(this.ws.readyState===WebSocket.OPEN)this.ws.send(JSON.stringify({v:1,...payload}));}
-  private resync(){
+  private resync(fullMap=false){
     if(this.syncing)return;
     this.syncing=true;this.repairs++;
-    this.send({type:'resync'} satisfies Omit<ResyncPacket,'v'>);
+    this.send({type:'resync',fullMap} satisfies Omit<ResyncPacket,'v'>);
   }
   diagnostics(){
     const now=performance.now(),elapsed=now-this.sampleAt;

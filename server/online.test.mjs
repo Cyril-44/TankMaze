@@ -376,3 +376,38 @@ test('real rooms use unfiltered random maps shared by Packet and JSON clients on
    }
  }finally{await app.close();}
 });
+
+test('seeded and legacy peers share a map, late joins get snapshots and recovery is per peer',async()=>{
+ const {decodeRoundPacket,ROUND_PACKET}=await import('../packages/core/src/round-packet.ts');
+ const app=makeServer({pagesOrigin:'http://127.0.0.1:5173',autoTick:false});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ const seeded={packets:1,seedVersion:1,maxSeats:16};
+ const start=m=>Buffer.isBuffer(m)&&m[0]===ROUND_PACKET;
+ try{
+   const [a,b,c]=[client(base),client(base),client(base)];
+   await Promise.all([a.open,b.open,c.open]);
+   a.send({type:'create',capacity:4,...seeded});
+   const {code}=await a.wait(is('joined'));
+   b.send({type:'join',code,packets:1,maxSeats:16});
+   const snap=await b.wait(is('snapshot'));
+   assert.deepEqual(decodeRoundPacket(await a.wait(start)),snap);
+   await a.wait(is('roster'));
+   app.step();app.step();app.step();
+   c.send({type:'join',code,...seeded});
+   const late=await c.wait(is('snapshot'));
+   assert.equal(late.game.tick,3);assert.deepEqual(late.game.map,snap.game.map);
+   await a.wait(is('roster'));await a.wait(is('snapshot'));await b.wait(is('snapshot'));
+   for(const p of [a,b,c])p.send({type:'ready'});
+   const next=await b.wait(is('snapshot'));
+   assert.deepEqual(decodeRoundPacket(await a.wait(start)),next);
+   assert.deepEqual(decodeRoundPacket(await c.wait(start)),next);
+   assert.equal(a.queue.some(is('roster')),false);
+   a.send({type:'resync',fullMap:true});
+   assert.deepEqual(await a.wait(is('snapshot')),next);
+   for(const p of [a,b,c])p.send({type:'ready'});
+   const final=await a.wait(is('snapshot'));
+   assert.equal(final.round,3);
+   assert.deepEqual(decodeRoundPacket(await c.wait(start)),final);
+ }finally{await app.close();}
+});

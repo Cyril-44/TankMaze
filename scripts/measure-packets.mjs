@@ -37,3 +37,23 @@ for(const weapon of ['idle','bullet','laser','deathRay','frag']){
   rows.push({weapon,balls,beams,legacy,bytes,largest,frames});
 }
 console.table(rows);
+
+// Compare 100 stable-roster map changes. Payload only, per recipient.
+const {generateMaze}=await import('../packages/core/src/maze.ts');
+const {encodeRoundPacket,decodeRoundPacket}=await import('../packages/core/src/round-packet.ts');
+const size=value=>Buffer.byteLength(JSON.stringify(value));
+const rounds=[];
+for(const capacity of [2,4,8,16]){
+  let walls=0,map=0,old=0,seeded=0;
+  for(let i=1;i<=100;i++){
+    const g=newGame(generateMaze(7300+i*167,capacity));
+    const roster={v:1,type:'roster',players:g.tanks.map(t=>({nick:'玩家'+t.id,playing:true}))};
+    const snapshot=new PacketStream().snapshot(g,i,0);
+    const frame=encodeRoundPacket(g,i);
+    assert.deepEqual(decodeRoundPacket(frame),snapshot);
+    walls+=size(g.map.walls);map+=size(g.map);
+    old+=size(roster)+size(snapshot);seeded+=frame.length;
+  }
+  rounds.push({capacity,walls:walls/100,map:map/100,old:old/100,seeded:seeded/100,room:capacity*seeded/100});
+}
+console.table(rounds);

@@ -6,7 +6,7 @@ export const PACKET_VERSION=1;
 const INPUT=1, STEP=2, HEADER=15, MAX_SPAN=8;
 export type InputPacket={type:'input';seq:number}&Input;
 export type SnapshotPacket={v:1;type:'snapshot';round:number;ready:number;inputs:number[];game:Game};
-export type ResyncPacket={v:1;type:'resync'};
+export type ResyncPacket={v:1;type:'resync';fullMap?:boolean};
 export type StepPacket={round:number;from:number;span:number;ready:number;checksum:number;changes:Uint8Array};
 
 const speeds=[0,1,-1,.375],turns=[0,1,-1];

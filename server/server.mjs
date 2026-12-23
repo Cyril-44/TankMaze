@@ -1,3 +1,4 @@
+import {encodeRoundPacket,SEED_VERSION} from '../packages/core/src/round-packet.ts';
 import { PACKET_VERSION, PacketStream, decodeInputPacket } from '../packages/core/src/packets.ts';
 import { flashStep } from '../packages/core/src/classic-motion.ts';
 import { cleanChat, validRadio } from '../packages/core/src/comms.ts';
@@ -67,29 +68,37 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
   const online=()=>Array.from(sessions.values()).filter(s=>s.room).length;
   const waiting=r=>sendAll(r,{type:'waiting',players:count(r),capacity:r.seats.length});
   // A seat is stable across rounds. Empty seats never get a live tank.
-  const roster=r=>sendAll(r,{type:'roster',players:r.seats.map((p,i)=>p&&{
-    nick:p.nick,playing:r.playing.has(i)
-  })});
+  const roster=r=>{
+    const text=JSON.stringify({v:V,type:'roster',players:r.seats.map((p,i)=>p&&{
+      nick:p.nick,playing:r.playing.has(i)
+    })});
+    for(const s of r.seats)if(s){
+      if(!s.seeded||s.lastRoster!==text)sendFrame(s.ws,text);
+      s.lastRoster=text;
+    }
+  };
   const flush=r=>{
     const bytes=r.stream?.flush(r.game,r.round,r.ready.size);
     if(bytes)for(const s of r.seats)if(s?.packets)sendFrame(s.ws,bytes);
   };
   // Roster changes alter seats outside tick(). Establish a fresh baseline.
-  const sync=r=>{
+  const sync=(r,starting)=>{
     if(!r.seats.some(s=>s?.packets)){r.stream=null;return;}
     r.stream??=new PacketStream();
     const packet=r.stream.snapshot(r.game,r.round,r.ready.size);
+    const seedFrame=starting&&r.seats.some(s=>s?.seeded)?encodeRoundPacket(r.game,r.round):null;
     let full,compact;
     for(const s of r.seats)if(s?.packets){
-      if(s.mapRound===r.round){
+      if(seedFrame&&s.seeded)sendFrame(s.ws,seedFrame);
+      else if(s.mapRound===r.round){
         compact??=JSON.stringify({...packet,game:{...packet.game,map:undefined}});
         sendFrame(s.ws,compact);
       }else sendFrame(s.ws,full??=JSON.stringify(packet));
       s.mapRound=r.round;
     }
   };
-  const state=(r,reset=false)=>{
-    if(reset)sync(r);
+  const state=(r,reset=false,starting=false)=>{
+    if(reset)sync(r,starting);
     if(!r.seats.some(s=>s&&!s.packets)){r.events=[];return;}
     const {map,...live}=r.game;
     const common={type:'state',round:r.round,ready:r.ready.size,ack:r.seats.map(s=>s?.input.seq??-1)};
@@ -115,11 +124,12 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
       if(p){p.input=zero();r.playing.add(i);r.stats[i]??={kills:0,deaths:0};}
       else r.game.tanks[i].alive=false;
     });
-    roster(r);state(r,true);
+    roster(r);state(r,true,true);
   }
   function enter(s,r,seat,m){
     r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();s.compact=m.compact===true;s.mapRound=-1;
     s.chatTimes=[];s.packets=m.packets===PACKET_VERSION;s.resyncAt=-Infinity;
+    s.seeded=s.packets&&m.seedVersion===SEED_VERSION&&selectMap===generateMaze;
     send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length,chat:true,...(s.packets?{packets:PACKET_VERSION}:{})});
     if(!r.game){
       if(count(r)>=2)start(r);
@@ -232,6 +242,7 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
       case 'resync': {
         const r=s.room;
         if(!s.packets||!r?.game||!r.stream)return;
+        if(m.fullMap===true)s.seeded=false;
         // Repeated divergence (e.g. incompatible engines) falls back to v1.
         // A peer cannot trigger unlimited full-room broadcasts.
         if(at-s.resyncAt<3000){
