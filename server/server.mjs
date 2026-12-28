@@ -35,7 +35,7 @@ export function publicHttp(resolve){
 }
 
 // Standalone host used by embedders and the protocol tests.
-export function makeServer({name='坦克迷宫',pagesOrigin,discovery=true,...options}={}){
+export function makeServer({name='TankMaze',pagesOrigin,discovery=true,...options}={}){
   if(!pagesOrigin)throw Error('Missing frontend origin');
   const realm=createRealm({name,origins:[pagesOrigin],discovery,bans:[]},options);
   const http=publicHttp(path=>path==='/'?realm:null);

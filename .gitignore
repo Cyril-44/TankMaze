@@ -1,0 +1,6 @@
+/node_modules/
+/dist/
+tank-server.json
+tank-server.json.*.tmp
+*.log
+.DS_Store

@@ -18,7 +18,7 @@ export function openTui(fleet,stop,url){
     path=view.path;room=view.detail?.id;
     const server=view.servers.find(s=>s.path===path);
     if(tty)process.stdout.write('\x1b[2J\x1b[H');
-    line('▰  TANK MAZE    子服控制台     '+new Date().toLocaleTimeString());
+    line('▰  TankMaze    子服控制台     '+new Date().toLocaleTimeString());
     for(const s of view.servers)line((s===server?'▶ ':'  ')+(s.enabled?'● ':'○ ')+s.path+'  '+s.name+'    '+s.online+' 人 / '+s.rooms.length+' 房');
     line('允许来源  '+server.origins.join('  ')+'    公开发现 '+(server.discovery?'开':'关'));
     line('─'.repeat(64));

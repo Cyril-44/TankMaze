@@ -1,0 +1,105 @@
+name: Test and publish TankMaze
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md', '.gitignore']
+  pull_request:
+    paths-ignore: ['README.md', '.gitignore']
+  workflow_dispatch:
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:online
+      - run: npm run test:ui
+      - id: package
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          cd dist/backend
+          sha256sum host.mjs tankmaze.service LICENSE LICENSE-WS.txt > SHA256SUMS
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: dist/frontend
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: backend
+          path: dist/backend/
+          retention-days: 1
+          if-no-files-found: error
+
+  pages:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deploy
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: backend
+          path: backend
+      - name: Publish only changed backend files
+        working-directory: backend
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$latest" ]]; then
+            gh release download "$latest" --pattern SHA256SUMS --output "$RUNNER_TEMP/previous"
+            if grep -Fxq "$(sha256sum host.mjs)" "$RUNNER_TEMP/previous" &&
+               grep -Fxq "$(sha256sum tankmaze.service)" "$RUNNER_TEMP/previous"; then
+              echo "Backend unchanged since $latest."
+              exit 0
+            fi
+          fi
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            tag="$tag-backend.${GITHUB_SHA:0:10}"
+          fi
+          gh release create "$tag" host.mjs tankmaze.service LICENSE LICENSE-WS.txt SHA256SUMS \
+            --target "$GITHUB_SHA" --latest --title "TankMaze 联机后端 $tag" \
+            --notes '使用 Node.js 22.18+ 运行 `node host.mjs --proxy https://wdwsy.github.io`。已有配置会优先加载。详见 [开服说明](https://github.com/wdwsy/TankMaze#联机开服)。'

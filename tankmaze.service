@@ -1,21 +1,21 @@
 [Unit]
-Description=Tank Maze multiplayer backend
+Description=TankMaze multiplayer backend
 StartLimitIntervalSec=60
 StartLimitBurst=8
 
 [Service]
 Type=exec
-WorkingDirectory=%h/TankTrouble/backend
+WorkingDirectory=%h/.local/share/tankmaze
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=PORT=4173 TANK_BIND=127.0.0.1 TANK_ADMIN_PORT=4174
-Environment=TANK_CONFIG=%h/TankTrouble/backend/tank-server.json
-ExecStart=/bin/sh -c 'exec node host.mjs > "%t/tanktrouble/startup.log"'
+Environment=TANK_PAGES_ORIGIN=https://wdwsy.github.io
+ExecStart=/bin/sh -c 'exec node host.mjs --proxy > "%t/tankmaze/startup.log"'
 Restart=always
 RestartSec=3s
 TimeoutStopSec=15s
 UMask=0077
 NoNewPrivileges=yes
-RuntimeDirectory=tanktrouble
+RuntimeDirectory=tankmaze
 RuntimeDirectoryMode=0700
 StandardError=journal
 

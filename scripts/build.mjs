@@ -17,3 +17,7 @@ for(const [dir,file] of [['frontend','PHASER'],['backend','WS']]){
   await writeFile('dist/'+dir+'/LICENSE-'+file+'.txt',await readFile('licenses/'+file+'-LICENSE.txt'));
 }
 await writeFile('dist/frontend/servers.json',await readFile('servers.json'));
+for(const dir of ['frontend','backend']){
+  await writeFile('dist/'+dir+'/LICENSE',await readFile('LICENSE'));
+}
+await writeFile('dist/backend/tankmaze.service',await readFile('tankmaze.service'));

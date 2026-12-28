@@ -1,168 +1,132 @@
-# 坦克迷宫 1.1.0
+# TankMaze · 坦克迷宫
 
-一个后端进程可在同一域名和端口下运行多个独立子服。玩家在「多人游戏」里填写域名或子服路径。更换花生壳域名无需重新打包。
+[打开游戏](https://wdwsy.github.io/TankMaze/) · [下载联机后端](https://github.com/wdwsy/TankMaze/releases/latest) · [构建与部署](https://github.com/wdwsy/TankMaze/actions/workflows/publish.yml)
 
-在仓库根目录构建后，使用 `dist/frontend/` 发布网页、`dist/backend/` 启动后端。下文的 `frontend/` 和 `backend/` 对应这两个目录。
+在随机迷宫里驾驶坦克，利用墙壁反弹命中对手。支持单人陪练、同屏双人和 2–16 人联机。单人和同屏双人打开网页就能玩，联机需要一台运行后端的电脑。
 
 ## 开始游戏
 
-- **单人游戏**　对战电脑。W/S 进退，A/D 转向，空格开火。也可用方向键和 M。
-- **双人游戏**　共用键盘。薄荷用 E/D 进退、S/F 转向、Q 开火，珊瑚用方向键和 M。设置中可改键。
-- **多人游戏**　选择服务器，创建双人房或 3–16 人混战房，也能直接点公开房或凭六位邀请码加入。操作与单人相同。
-- **T 聊天**　联机时，地图下沿单行轮播聊天和无线电消息。每条最多显示 5 秒，积压时加快，最短 0.5 秒。圆圈数字表示等待显示的条数，不含当前消息。按 T 展开记录，Enter 发送，Esc 收起并保留草稿。打字时坦克停止操作，对局继续。
-- **B 无线电**　按主键盘或小键盘 1–8 发送常用短句，也可以点击。按 B、0 或 Esc 取消。选择时仍能驾驶，打开声音后有提示音。
-- **Tab**　对局中按住查看玩家、状态、击杀、死亡、K/D 和得分，松开收起。列表按得分排序，高亮自己。
-- **Esc**　打开或关闭菜单，查看比分、武器与设置。本地游戏暂停，联机对局继续，菜单打开时停止操作。R 换图，联机需房内全员确认。
+| 模式 | 移动与转向 | 开火 |
+| --- | --- | --- |
+| 单人、联机 | W / S 前后，A / D 转向，或用方向键 | 空格或 M |
+| 同屏双人 · 薄荷 | E / D 前后，S / F 转向 | Q |
+| 同屏双人 · 珊瑚 | 方向键 | M |
 
-在主页、设置、多人列表或进房弹窗修改昵称后，会自动保存在当前浏览器和网站中，刷新或重开浏览器后仍可用。留空恢复默认名。单人模式使用该昵称，本地双人沿用薄荷和珊瑚。联机中修改昵称，下次进房时生效。
+主页和设置里的昵称会保存在当前浏览器。设置中可改键。按 **Esc** 打开菜单，本地对局暂停，联机继续。按 **R** 换图，联机需全员同意。
 
-主菜单和暂停菜单可用方向键选择、Enter 确认。在设置里点击键位即可改键，冲突时会提示，Esc 取消。单人和联机共用一套自定义键位，方向键与 M 始终可用。本地双人的按键独立保存。
+进入「多人游戏」后，展开服务器即可查看公开房间。在服务器下方创建房间或输入六位邀请码。也可通过「直接连接」填写域名，例如 `game.example.com/server1`。公开房间每 5 秒刷新，私密房间可从暂停菜单复制邀请链接。
 
-聊天与无线电只在当前房间广播。每条文字最多 120 个字符，两种消息合计每人每 5 秒最多 4 条。浏览器仅保留本次连接最近 60 条消息，离房清空，后端不保存聊天记录。
+- **Tab** 按住查看排名、击杀、死亡和 K/D。最后存活者得 1 分，全灭为平局。混战限时 90 秒，离房清空个人统计。
+- **T** 打开聊天，Enter 发送，Esc 收起并保留草稿。左下角的圆圈数字表示排队消息数。
+- **B** 打开无线电，按 1–8 发送，按 B、0 或 Esc 取消。
 
-战场按显示尺寸和设备像素比渲染，主菜单与 HUD 保持像素风。为控制显存和内存占用，战场画布上限约为 840 万像素，单边最多 5120 像素。窗口缩放不改变碰撞判定或移动速度。
+## 联机开服
 
-对局四边留白。双人房上方显示双方比分，混战房显示个人得分、回合倒计时和存活人数，白色小箭头标出自己的坦克。开局键位提示短暂替代回合数，不占用地图区域。地图按比例最大化，本地优先匹配窗口比例，联机每回合由服务器按房间容量独立随机抽取行数和列数。横向、纵向、正方形地图都有可能出现，允许连续抽到相同尺寸。主菜单的「全屏」可隐藏浏览器工具栏。浏览器可能会在按 Esc 时同时退出全屏。
-
-## 混战与计分
-
-房间默认双人。建房时在「人数」里选择混战上限，两人即可开打。开局后按 Esc 可复制邀请链接。首位玩家出局或离开前，新人有安全出生点就直接参战，否则先观战，下回合自动上场。剩一人在线时回到等待界面。
-
-每回合最后存活者得 1 分。仅剩一辆坦克时保留 3 秒结算时间，期间仍可能被击毁。全灭或混战满 90 秒仍有多人存活算平局。双人房不限时。
-
-击毁对手记 1 杀，被击毁记 1 死，自爆只记死亡。K/D 为击杀除以死亡，0 杀 0 死显示「—」，有击杀且未死亡显示「∞」。击杀与胜场得分分开统计。联机数据在房内跨回合累计，离房或断线清零，补位者从零开始。
-
-## 联机同步
-
-前后端均升级至 0.9.0 或更高版本并重启后端后，客户端自动启用二进制同步，花生壳映射和端口不变。对局中按反引号键查看协议、估算的每秒下行数据量和校正次数。显示 Packet 表示使用新协议，JSON 表示兼容模式。
-
-前后端均为 1.1.0 时，服务器开局和换图发送二进制 `RoundPacket`。客户端按 4 字节种子和房间容量重建地图，校验地图及起始状态。名单未变时不重发昵称。16 人满房且各项计数小于 128 时，换图包为每人 68 字节。中途加入、人员变动或校验失败时仍用 `SnapshotPacket` 同步状态。地图校验失败的连接会停用种子换图，旧版也沿用原有快照。
-
-客户端用 6 字节的 `InputPacket` 上报操作。服务器用 `StepPacket` 下发实际采用的按键变化、时间步和校验值，客户端重算炮弹、反弹和激光。服务器负责命中、得分和胜负。校验不一致时客户端通过 `ResyncPacket` 请求快照，3 秒内再次失同步则该连接回退到 JSON。同房旧版玩家仍可使用旧协议。
-
-## 公网部署
-
-**1. 发布网页。** 把 `frontend/` 内的文件放在 GitHub Pages 发布目录根部，确保打开站点就能加载 `index.html`。只上传前端。也可以用其他 HTTPS 静态托管。直接双击 HTML 只适合单人和本地双人。
-
-**2. 启动房主后端。** 安装 Node.js 22.18 或更新版本，在 `backend/` 中打开终端。假设网页地址为 `https://wdwsy.github.io/tank-trouble/`，运行下面的命令。Windows、macOS、Linux 通用，无需安装 npm 依赖。
+安装 Node.js 22.18 或更新版本。从 [Releases](https://github.com/wdwsy/TankMaze/releases/latest) 下载 [host.mjs](https://github.com/wdwsy/TankMaze/releases/latest/download/host.mjs) 到可写目录，直接运行即可，无需安装 npm 依赖。
 
 ```sh
 node host.mjs --proxy https://wdwsy.github.io
 ```
 
-将示例换成玩家打开网页时的来源，仅保留协议、主机和非默认端口。首次启动也可以只运行 `node host.mjs --proxy`，在管理页设置来源并勾选「启用子服」。没有来源时默认服保持停用。已有配置时直接加载。升级旧版请同时发布新前端、替换并重启后端，保留已有的 `tank-server.json`。
+这个命令允许来自本站的浏览器连接。自建前端请替换为它的来源，只写协议、域名和非默认端口，**不要加 `/TankMaze/`**。服务端按子服校验 WebSocket 握手的 `Origin`。
 
-终端会打印带随机令牌的本机管理链接，在运行后端的电脑上用浏览器打开完整链接。管理端仅监听 `127.0.0.1`，默认端口为 4174，实际地址以终端为准。重启后链接会更换。**不要分享管理链接，也不要把管理端口映射到公网。**
+终端会输出本机管理链接。打开它可创建子服、修改来源、查看实时对局、踢人和管理封禁。链接包含管理令牌，重启后会变化。**不要分享管理链接，也不要将管理端口 4174 映射到公网。**
 
-**3. 配置花生壳。** 使用支持 WebSocket 升级的 HTTPS 映射。公网入口处理证书，内网使用 HTTP。
+### 花生壳与子服
 
-| 项目 | 设置 |
-|---|---|
-| 外网地址 | 花生壳分配的 HTTPS 域名，通常使用 443 |
-| 内网主机与端口 | 同机填 `127.0.0.1` 和 `4173` |
-| 转发 | 保留完整路径和浏览器 Origin，允许 WebSocket Upgrade |
+1. 在后端电脑上打开 `http://127.0.0.1:4173/healthz`，确认返回 `ok`。在 WSL 中开服时，也要从运行花生壳的 Windows 端检查。
+2. 配置 HTTPS 映射，内网用 HTTP 转到 `127.0.0.1:4173`，保留请求路径、`Origin` 和 WebSocket Upgrade。公网入口负责 TLS。
+3. 在外网访问 `https://你的域名/healthz`。确认返回 `ok` 后，在游戏里填写域名。网页使用 HTTPS 时，浏览器通过 WSS 联机。
+4. 如需多个子服，在管理台新增路径并设置各自的前端来源。所有子服共用同一条映射，房间和封禁名单独立。
 
-在花生壳客户端所在电脑打开 `http://127.0.0.1:4173/healthz`，确认显示 `ok`。停用默认服时改测已启用的路径，例如 `/server1/healthz`。如果客户端在 Windows、后端在 WSL2，请在 Windows 上做这项测试。回环地址不通时，可把后端环境变量 `TANK_BIND` 设为客户端可达的本机私网 IPv4，重启后映射到该地址，并限制防火墙仅允许转发端访问。无需在路由器直接开放 4173。
-
-**4. 验收。** 用手机关闭 Wi-Fi，打开对应的公网健康检查地址（如 `https://你的花生壳域名/server1/healthz`）应看到 `ok`。后端根路径返回 404 属于正常行为。用两个浏览器打开前端网址，创建混战房并加入。按住 Tab 核对人数和昵称，分别按 T 和 B 发送消息，确认另一端收到。保持后端和花生壳运行，Ctrl+C 停服会清空房间。
-
-## Linux 与 WSL 用户级 systemd 常驻
-
-项目位于 `~/TankTrouble`，Node.js 22.18 或更新版本位于 `~/.local/bin`、`/usr/local/bin` 或 `/usr/bin` 时，可直接安装随包的用户服务。若已安装，无需重复操作。先停止手动启动的旧进程，避免占用 4173、4174。
-
-```sh
-mkdir -p ~/.config/systemd/user
-install -m 0644 ~/TankTrouble/backend/tanktrouble.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-loginctl enable-linger "$USER"
-systemctl --user enable --now tanktrouble.service
-```
-
-服务沿用普通模式和 `backend/tank-server.json`，支持同时允许 HTTP 与 HTTPS 来源。没有配置时只允许本地开发前端。游戏和管理端分别监听本机 4173、4174。通过隧道接入时不要按回环 IP 封禁玩家，以免影响所有人。若只允许 HTTPS 来源，可在服务文件中将 `node host.mjs` 改为 `node host.mjs --proxy`，重新安装服务文件、执行 `daemon-reload` 并重启服务。
-
-```sh
-systemctl --user status tanktrouble
-cat "$XDG_RUNTIME_DIR/tanktrouble/startup.log"   # 含本机管理链接，请勿分享
-journalctl --user -u tanktrouble -n 50 --no-pager
-systemctl --user restart tanktrouble             # 更新后端后执行，会中断对局
-```
-
-服务在进程退出 3 秒后尝试重启，60 秒内最多启动 8 次。排除连续启动失败的原因后，可执行 `systemctl --user reset-failed tanktrouble` 再启动。手动执行 `systemctl --user stop tanktrouble` 会保持停止，使用 `systemctl --user start tanktrouble` 恢复。取消常驻用 `systemctl --user disable --now tanktrouble`。用户驻留对该用户的其他服务也有效。
-
-WSL 发行版启动且 systemd 运行后，用户服务会自动启动。关闭终端不需要手动停服。若 WSL 实例被关闭或回收，服务会随之停止，直到发行版再次启动。此配置不负责在 Windows 开机时启动 WSL。
-
-## 子服与管理
-
-### 网页管理台
-
-1. 在侧栏点「新建」，输入名称、路径和允许的前端来源。每行一个来源，例如 `https://wdwsy.github.io`。启用后立即生效。路径区分大小写，用 1–32 个英文字母、数字、下划线或短横线，以一个斜杠开头。`/ws` 和 `/healthz` 为保留路径。默认服 `/` 可停用，不能改路径或删除。
-2. 选择子服，点击「子服设置」可以修改名称、路径、公开房间发现和来源。移除来源会断开该来源的玩家。停用、改路径或删除子服会关闭该服全部房间。删除子服还会清除它的封禁名单。其他子服不受影响。
-3. 在「房间管理」里可查看公开和私密房间、邀请码、实时地图、回合、用时、存活情况、换图投票、击杀、死亡和得分。管理页每秒刷新一次。可以关闭房间、踢出或封禁玩家，在「封禁名单」里解封。踢出后允许重进。封禁作用于该子服的所有房间，直至手动解除。
-
-| 玩家填写的地址 | 实际对战路径 | 健康检查 |
-|---|---|---|
+| 游戏中填写 | WebSocket 路径 | 健康检查 |
+| --- | --- | --- |
 | `game.example.com` | `/ws` | `/healthz` |
 | `game.example.com/server1` | `/server1/ws` | `/server1/healthz` |
-| `https://game.example.com/server2` | `/server2/ws` | `/server2/healthz` |
 
-所有子服共用一条花生壳映射，不要剥离路径前缀。前端支持完整的 WSS 地址，后端也接受直接升级到 `/server1`。收藏、推荐列表、探测和邀请链接都保留子服路径。各子服的房间、邀请码、发现列表、人数上限和封禁独立。一个进程最多配置 32 个子服。
+握手返回 403 时核对来源，返回 404 时核对子服路径和启用状态。只映射普通网页、无法升级 WebSocket 的隧道不能用于对战。
 
-**前端来源与 CORS**　游戏使用 WebSocket。服务端在握手时精确核对浏览器发送的 `Origin`，每个启用的子服可设置 1–64 个来源，不支持通配符。公网模式只接受 HTTPS。来源不能区分同域名里的不同网页路径，浏览器以外的客户端也可以自行填写来源，因此白名单不能代替玩家身份验证。
+### 管理与升级
 
-**封禁方式**　新版前端为每个子服生成随机浏览器标识并保存在当前网站的本地存储。封禁该标识后，改昵称仍无法进入，但清除网站数据、换浏览器或切换前端来源可绕过。昵称封禁会影响同名玩家，改名可绕过。旧客户端没有浏览器标识，若也未填写昵称且没有可信 IP，只能踢出。
+- 已有 `tank-server.json` 时，保存的配置优先于启动参数。升级请保留它，并在所需子服的来源列表中加入 `https://wdwsy.github.io`。默认配置文件与 `host.mjs` 同目录，可用 `TANK_CONFIG` 指定其他路径。请勿公开此文件。
+- 启动命令追加 `--tui` 可打开终端控制台，可再加 `--no-gui` 关闭网页管理。使用 `add /server1 混战服 https://wdwsy.github.io` 新建子服，`use /server1` 切换，`room ABC234` 进入房间管理。
+- 使用 `--proxy` 时仅允许 HTTPS 来源，默认不按代理 IP 封禁。需要同时接受本地 HTTP 来源时去掉 `--proxy` 及其来源参数，然后在管理台添加来源。重启服务会结束当前对局。
 
-直连模式可封禁连接 IP，共用网络的玩家也可能受影响。使用 `--proxy` 时默认关闭 IP 封禁，避免误封整个隧道。只有在确认**最后一级代理会覆盖或追加真实客户端 IP** 时，才将 `TANK_TRUST_PROXY` 设为该代理的具体 IP。仅当连接来自该 IP 且 `X-Forwarded-For` 最后一项是有效地址时才可用。多级代理请先确认该地址确实属于玩家。
+### Linux 与 WSL 常驻
 
-**保存与备份**　首次修改配置或封禁时，自动在 `host.mjs` 同目录写入 `tank-server.json`。它包含子服设置、封禁昵称、时间和标识摘要，请勿公开。可通过 `TANK_CONFIG` 指定其他可写路径。已保存的设置优先于首次启动参数及 `TANK_PAGES_ORIGIN`、`TANK_SERVER_NAME`、`TANK_DISCOVERY`。多个独立进程应分别设置配置文件。房间及对局不会在重启后恢复。
-
-### 终端管理台
-
-在启动命令后加 `--tui` 同时启用交互终端和网页。输入 `gui` 查看本机管理链接。仅使用终端可再加 `--no-gui`。可用 `TANK_ADMIN_PORT` 指定本机管理端口，设为 0 时自动选择空闲端口。
+将最新版的 `host.mjs` 和 [tankmaze.service](https://github.com/wdwsy/TankMaze/releases/latest/download/tankmaze.service) 下载到同一目录，在该目录执行下列命令。也可在源码构建后的 `dist/backend/` 中执行。先确认 4173、4174 端口空闲，Node.js 位于 `~/.local/bin`、`/usr/local/bin` 或 `/usr/bin`。
 
 ```sh
-node host.mjs --proxy https://wdwsy.github.io --tui
+install -Dm644 host.mjs ~/.local/share/tankmaze/host.mjs
+install -Dm644 tankmaze.service ~/.config/systemd/user/tankmaze.service
+systemctl --user daemon-reload
+systemctl --user enable --now tankmaze.service
+systemctl --user status tankmaze.service
+cat "$XDG_RUNTIME_DIR/tankmaze/startup.log"
 ```
 
-| 终端命令示例 | 功能 |
-|---|---|
-| `add /server1 混战服 https://wdwsy.github.io` | 新建并选中子服 |
-| `use /server1`、`room ABC234` | 选择子服和房间 |
-| `origins https://a.example,https://b.example` | 替换该服的来源列表 |
-| `name 练习服`、`path /practice`、`discovery off` | 改名、改路径或关闭公开发现 |
-| `on`、`off`、`delete` | 启用、停用或删除选中子服 |
-| `kick 2`、`ban 2 device`、`unban 1` | 踢出 2P、封禁 2P 的浏览器或解除第 1 条封禁 |
-| `close`、`refresh`、`quit` | 关闭选中房间、刷新界面或停止整个服务 |
+服务默认以 `--proxy` 启动，配置保存在 `~/.local/share/tankmaze/tank-server.json`。更新文件后执行 `systemctl --user restart tankmaze`。需要退出登录后仍运行时，可执行 `loginctl enable-linger "$USER"`。WSL 实例关闭后服务也会停止。
 
-封禁可选 `device`、`ip` 或 `nick`，以玩家行显示的可用标识为准。看到确认提示后输入 `yes` 执行，其他输入取消。
-
-## 服务器与房间发现
-
-1. 在「多人游戏」全屏列表中点击服务器展开或收起，可同时展开多台。每台展开的服务器下方都有「创建房间」和「加入房间」。点击按钮后核对服务器名称和地址，再设置房间或输入邀请码。Esc 关闭弹窗，再按一次返回主菜单。也可「直接连接」或「添加服务器」到浏览器收藏。填写域名或带子服路径的地址即可。公网预设沿用原项目的 `4r778587p8.zicp.fun`，使用前请确认归属和可用性。
-2. 展开的服务器每 5 秒刷新一次，只列出还有空位的公开房。点击子节点即可加入该服务器上的房间。收起后停止定时刷新，点「刷新列表」可更新全部服务器。满员后隐藏，有人退出后重新出现，无人时删除。列表显示当前人数与上限。每服最多 20 房、共 40 名在线玩家，每房最多 16 人。公网人数还受隧道和上行带宽限制。
-3. 创建房间时默认私密，勾选「公开房间」后可填房间名。朋友可通过「复制邀请链接」获得地址与房号，核对后点「确认加入」。仅连接可信服务器。邀请码不能代替访问控制。
-4. 服务器默认允许公开房。可在「子服设置」关闭公开发现，保留凭码联机。
-
-**推荐服务器（可选）**　站点维护者可以编辑 `frontend/servers.json`，例如下面的内容。玩家首次进入多人菜单时会读取该文件，自动检测列表内服务器的延迟和人数。无需重新打包。已加入推荐服务器 `pendant-unturned-resolute.ngrok-free.dev`，最多读取 16 台推荐服务器，不扫描局域网。源码构建时使用 `servers.json`。
-
-```json
-[{"name":"推荐服务器 · ngrok","url":"wss://pendant-unturned-resolute.ngrok-free.dev/ws"}]
-```
-
-**故障排查**　若健康检查正常但服务器无法连接，检查 WSS 证书、映射是否允许升级以及后端打印的前端来源。握手 403 请核对允许来源，404 请核对子服路径、启用状态和代理转发规则。状态查询和对战都走 WebSocket，无需开放 HTTP CORS。若提示旧版不支持测速，更新房主后端。找不到房间时核对所有人的服务器、邀请码和房主是否仍在线。
-
-## 本机试跑与开发
-
-在 `backend/` 运行 `node host.mjs`，另开终端在 `frontend/` 运行 `python3 -m http.server 5173 --bind 127.0.0.1`。打开 `http://127.0.0.1:5173/`，选「本机服务器」。首次本地启动只允许该来源。开发时建议单独设置 `TANK_CONFIG`，避免与公网配置混用。可用 `PORT` 修改后端端口，或用 `TANK_SERVER_NAME` 设置测速返回的名称。
-
-修改源码时，在仓库根目录运行下列命令。前端源码在 `apps/web/`，后端在 `server/`，共享规则在 `packages/core/`。新产物写入 `dist/frontend/` 和 `dist/backend/`。
+## 源码与开发
 
 ```sh
+git clone https://github.com/wdwsy/TankMaze.git
+cd TankMaze
 npm ci
 npm run build
 npm test
 npm run test:online
-node scripts/check-ui.mjs
-node scripts/measure-packets.mjs
+npm run test:ui
 ```
 
-最后一条命令模拟 16 人同时开火，对比单个客户端 1 秒内的新旧协议下行载荷（字节）。不含初始快照、WebSocket 帧头和 TLS 开销。第二张表用每种容量 100 张地图，比较满房且名单不变时每人换图的平均载荷，最后一列为新版全房合计字节数。
+在仓库根目录开两个终端，分别运行 `npm run dev` 和 `npm run serve`，访问 [本地前端](http://127.0.0.1:5173/) 并选择「本机服务器」。开发后端默认监听 4173。如果该端口已被常驻服务占用，可运行 `PORT=5175 npm run serve` 并直接连接 `127.0.0.1:5175`。
+
+- `apps/web/` 包含浏览器界面，`servers.json` 定义推荐服务器。
+- `server/` 包含联机后端、终端和网页管理台。共享规则与数据包在 `packages/core/`。按反引号键可查看联机流量，运行 `node scripts/measure-packets.mjs` 可比较换图与战斗数据量。
+- 构建产物位于 `dist/frontend/` 和 `dist/backend/`。自建静态站点时发布 `dist/frontend/` 的内容即可。
+
+## 自动部署与版本
+
+[GitHub Actions](.github/workflows/publish.yml) 在合并到 `main` 后构建并测试，测试通过后将前端发布到 GitHub Pages。后端按 `host.mjs` 和 `tankmaze.service` 的 SHA-256 与最近一次发布比较。两者均未变时跳过 Release。需要新版本号时同步更新 `package.json`、锁文件和首页版本。已使用的版本号会附加提交短哈希，旧发布保留。
+
+历史提交由存档源码和本地快照重建。版本标签记录源码，自 0.5.0 起按后端变化提供下载。
+
+## 早期更新日志
+
+[wdwsy](https://github.com/wdwsy) 的 24 个版本记录了从同屏双人原型到 Pages 联机的演进。v0.1.0 至 v0.4.3 的记录整理自 2026 年 12 月 16 日的项目主档，之后六版依据各版随附说明补齐。点击版本号可查看详细改动和当时的测试记录。
+
+<details>
+<summary>展开 v0.1.0 至 v0.4.8-preview.1 的更新记录</summary>
+
+| 版本 | 日期 | 主要改动 |
+| --- | --- | --- |
+| [v0.4.8-preview.1](https://github.com/wdwsy/TankMaze/commit/1f3592621c783e9a6191db7e3db2275333e9d36d) | 2026-12-16 | 支持 GitHub Pages 托管前端和精简地图同步 |
+| [v0.4.7-preview.1](https://github.com/wdwsy/TankMaze/commit/65827ced1da093549f7e76101c11b6c6a7992114) | 2026-12-16 | 在三平台启动入口加入 HTTPS 代理模式 |
+| [v0.4.6-preview.2](https://github.com/wdwsy/TankMaze/commit/5adb550497d0ef0e0c55672e0c0aad17cb1f33ad) | 2026-12-16 | 修复追踪弹锁定后在墙角反复弹回 |
+| [v0.4.6-preview.1](https://github.com/wdwsy/TankMaze/commit/37ee0875b5733a5b988d63daecbdb30bb04ef28c) | 2026-12-16 | 恢复平滑绘制，改进激光闪避和地雷引爆 |
+| [v0.4.5](https://github.com/wdwsy/TankMaze/commit/b9c698d6f5aba4f33433186d1d92cf24707afe34) | 2026-12-16 | 调整车头碰撞、受击轮廓和单人箱池 |
+| [v0.4.4](https://github.com/wdwsy/TankMaze/commit/7a19234e8a16f66a0fcc2b3716daeafb3ffd9ea6) | 2026-12-16 | 放大战场，避免道具箱遮住炮弹 |
+| [v0.4.3](https://github.com/wdwsy/TankMaze/commit/03bc348888b97bc0ae0e4f7315c279c313c6e1bc) | 2026-12-16 | 随机化地图与出生点，校准移动和武器规则 |
+| [v0.4.2](https://github.com/wdwsy/TankMaze/commit/e19cdb772952b094c658789d3828ed3351317366) | 2026-12-16 | 陪练用满五发炮弹后主动寻找掩体 |
+| [v0.4.1](https://github.com/wdwsy/TankMaze/commit/07b668e204336e5c9fcaefc249afbdf642c24646) | 2026-12-16 | 取消固定贴墙减速，改善墙角转向 |
+| [v0.4.0](https://github.com/wdwsy/TankMaze/commit/afa014ce363a6168a2d95ef2d83eedc1f889657d) | 2026-12-16 | 增加离线单人陪练 |
+| [v0.3.2](https://github.com/wdwsy/TankMaze/commit/e93e90bb665f39c60936b83edf7380286a9790a3) | 2026-12-15 | 统一车身碰撞轮廓和三平台启动方式 |
+| [v0.3.1](https://github.com/wdwsy/TankMaze/commit/4e99b748d3a617a95b60b7cc7d7397d13f518d50) | 2026-12-15 | 让追踪弹绕墙，加入激光预瞄和 Windows 启动入口 |
+| [v0.3.0](https://github.com/wdwsy/TankMaze/commit/02c8962f34511acd26ede521c986c38964c4da4f) | 2026-12-15 | 加入七种常规武器与道具箱 |
+| [v0.2.3](https://github.com/wdwsy/TankMaze/commit/ddd15a2dc0a6fac8a71dd421606d14c84d12228e) | 2026-12-15 | 首辆坦克被击毁后保留 3 秒结算窗口 |
+| [v0.2.2](https://github.com/wdwsy/TankMaze/commit/95fa3bf6fe5116219f15e54ba78e4b15b7433b28) | 2026-12-15 | 按 Flash v4.03 校准车速、弹速和点射 |
+| [v0.2.1](https://github.com/wdwsy/TankMaze/commit/52883e4fd5c4d5e540da02d1f5fc13b304cb69a6) | 2026-12-15 | 统一两个联机席位的操作和提示 |
+| [v0.2.0](https://github.com/wdwsy/TankMaze/commit/5bbde772641ba5327c46d33d6176b73df49bef53) | 2026-12-15 | 加入随机迷宫和六位邀请码联机 |
+| [v0.1.6](https://github.com/wdwsy/TankMaze/commit/00f4e4744307cf142c318acfaef06de144229dde) | 2026-12-15 | 将基础炮开火间隔缩至 0.10 秒 |
+| [v0.1.5](https://github.com/wdwsy/TankMaze/commit/c62603a5ff333a39c31ce2d655f0c3ddec615cf7) | 2026-12-15 | 将基础炮开火间隔缩至 11 步 |
+| [v0.1.4](https://github.com/wdwsy/TankMaze/commit/5d18c4884667bc661ab033c437d56c0056226f5c) | 2026-12-15 | 提高车速，给横向躲弹留出时间 |
+| [v0.1.3](https://github.com/wdwsy/TankMaze/commit/1a094792d2240b170dcd939f4e9eef39db32fca2) | 2026-12-15 | 调整坦克与墙体比例，移除出生圈 |
+| [v0.1.2](https://github.com/wdwsy/TankMaze/commit/34f863e802210f263e984e1b15efbecff02b5085) | 2026-12-15 | 调整同屏双人的默认键位 |
+| [v0.1.1](https://github.com/wdwsy/TankMaze/commit/5a04b7979bfe1d0d4c276822f264eb581876cb15) | 2026-12-15 | 重绘浅色街机风战场和结算界面 |
+| [v0.1.0](https://github.com/wdwsy/TankMaze/commit/3ea7c76db0b2357c4ef8e30ddae6cecd559b7688) | 2026-12-15 | 发布本地双人原型 |
+
+</details>
+
+## 许可证
+
+TankMaze 使用 [GNU GPL v3.0](LICENSE)。第三方组件保留各自的许可声明，见 [Phaser](licenses/PHASER-LICENSE.txt) 和 [ws](licenses/WS-LICENSE.txt)。
