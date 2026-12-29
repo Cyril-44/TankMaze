@@ -6,10 +6,10 @@ import { createServer } from 'node:http';
 import { randomInt, randomBytes, createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer, WebSocket } from 'ws';
-import { CFG, DT, HZ, MAX_ROOM_PLAYERS, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
+import { CFG, DT, HZ, MAX_REALM_PLAYERS, MAX_REALM_ROOMS, MAX_ROOM_PLAYERS, idle, newGame, newClassicRound, tick } from '../packages/core/src/index.ts';
 import { generateMaze, openSpawn } from '../packages/core/src/maze.ts';
 
-const MAX_PLAYERS=40, V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const V=1, ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const codePattern=/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/;
 const seed=()=>randomBytes(4).readUInt32LE();
 const zero=()=>({...idle,at:-Infinity,seq:-1});
@@ -54,7 +54,7 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
   function upgrade(req,socket,head){
     const origin=req.headers.origin;
     if(!config.origins.includes(origin)){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
-    if(sessions.size>=MAX_PLAYERS+8){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
+    if(sessions.size>=MAX_REALM_PLAYERS+8){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,origin,clientIP(req)));
   }
   const sendFrame=(ws,frame)=>{
@@ -190,11 +190,11 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
     switch(m.type){
       case 'ping': {
         const players=online(),modern=Number.isInteger(m.maxSeats)&&m.maxSeats>2;
-        const info={type:'pong',name,players,rooms:rooms.size,maxPlayers:MAX_PLAYERS};
+        const info={type:'pong',name,players,rooms:rooms.size,maxPlayers:MAX_REALM_PLAYERS};
         if(m.list===true){
           info.discovery=discovery;
           info.maxSeats=MAX_ROOM_PLAYERS;
-          info.openRooms=discovery&&players<MAX_PLAYERS?Array.from(rooms.values())
+          info.openRooms=discovery&&players<MAX_REALM_PLAYERS?Array.from(rooms.values())
             .filter(r=>r.listed&&(r.seats.length===2||modern&&m.maxSeats>=r.seats.length)&&r.seats.some(p=>!p))
             .map(r=>({code:r.code,name:r.name,...(modern?{players:count(r),capacity:r.seats.length}:{})})):[];
         }
@@ -203,7 +203,7 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
       }
       case 'create': {
         if(s.room)return fail(s,'already_in_room');
-        if(rooms.size>=20||online()>=MAX_PLAYERS)return fail(s,'server_full');
+        if(rooms.size>=MAX_REALM_ROOMS||online()>=MAX_REALM_PLAYERS)return fail(s,'server_full');
         const capacity=m.capacity??2;
         if(!Number.isInteger(capacity)||capacity<2||capacity>MAX_ROOM_PLAYERS)return fail(s,'invalid_message');
         const code=uniqueCode(),r={code,id:uniqueId(),created:Date.now(),
@@ -219,7 +219,7 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
         if(!r)return fail(s,'missing_room');
         const slot=r.seats.findIndex(p=>!p);
         if(slot===-1)return fail(s,'room_full');
-        if(online()>=MAX_PLAYERS)return fail(s,'server_full');
+        if(online()>=MAX_REALM_PLAYERS)return fail(s,'server_full');
         if(r.seats.length>2&&(!Number.isInteger(m.maxSeats)||m.maxSeats<r.seats.length))return fail(s,'invalid_message');
         enter(s,r,slot,m);return;
       }

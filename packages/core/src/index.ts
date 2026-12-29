@@ -16,6 +16,8 @@ export type PlayerStats={kills:number;deaths:number};
 export type Game = {stats:(PlayerStats|null)[];tick:number;map:MapData;tanks:Tank[];balls:Ball[];events:GameEvent[];result:null|'draw'|number;settleAt:number|null;arsenal:Arsenal;score:number[]};
 export const HZ = 60, DT = 1/HZ;
 export const MAX_ROOM_PLAYERS=16, FFA_TICKS=90*HZ;
+// A realm can host its entire player limit in two-player rooms.
+export const MAX_REALM_PLAYERS=400, MAX_REALM_ROOMS=MAX_REALM_PLAYERS/2;
 // Classic Flash v4.03 uses a 25 fps root timeline and expresses linear speeds
 // relative to a 50-unit cell. Convert once to the current 76-unit play grid.
 export const CELL = 76, REFERENCE_FPS = 25;

@@ -2,6 +2,7 @@ import {existsSync, readFileSync, renameSync, writeFileSync, rmSync} from 'node:
 import {isIP} from 'node:net';
 import {randomBytes} from 'node:crypto';
 import {createRealm,publicHttp} from './server.mjs';
+import {MAX_REALM_PLAYERS,MAX_REALM_ROOMS} from '../packages/core/src/index.ts';
 
 function requireValue(condition,message){if(!condition)throw Error(message);}
 const pathPattern=/^\/[a-zA-Z0-9_-]{1,32}$/;
@@ -120,7 +121,8 @@ export function createFleet({initial,file,proxy=false,trusted,autoTick=true}){
     const servers=Array.from(configs.values(),({bans,...config})=>{
       const realm=realms.get(config.path);
       const rooms=realm?.rooms()??[];
-      return {...config,online:realm?.online()??0,rooms,bans:bans.map(({key,...record})=>record)};
+      return {...config,online:realm?.online()??0,maxPlayers:MAX_REALM_PLAYERS,
+        rooms,maxRooms:MAX_REALM_ROOMS,bans:bans.map(({key,...record})=>record)};
     });
     const current=servers.find(s=>s.path===path)??servers[0];
     const selected=current.rooms.find(r=>r.id===room)??current.rooms[0];

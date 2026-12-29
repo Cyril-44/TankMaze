@@ -79,7 +79,7 @@ function paint(){
     $('servers').scrollLeft=active.offsetLeft;
   $('name').textContent=current.name;$('path').textContent=selected;
   $('state').className=current.enabled?'':'off';$('state').textContent=current.enabled?'运行中':'已停用';
-  $('summary').textContent=current.online+' / 40 人在线 · '+current.rooms.length+' 个房间 · 公开发现'+(current.discovery?'开启':'关闭');
+  $('summary').textContent=current.online+' / '+current.maxPlayers+' 人在线 · '+current.rooms.length+' 个房间 · 公开发现'+(current.discovery?'开启':'关闭');
   $('bancount').textContent=current.bans.length;
   patch('allowed',current.origins,()=>current.origins.map(o=>node('code',o)));
   const path=selected;
@@ -88,7 +88,7 @@ function paint(){
     const el=group(text,button('解封',()=>ask({action:'unban',path,ban:b.id},'解除封禁','允许「'+b.nick+'」重新进入此子服。')));
     el.className='record';return el;
   }):[empty('暂无封禁记录','对玩家执行封禁后，可以在这里解除。')]);
-  $('roomcount').textContent=current.rooms.length+' / 20';
+  $('roomcount').textContent=current.rooms.length+' / '+current.maxRooms;
   patch('list',[path,room,current.enabled,current.rooms],()=>current.rooms.length?current.rooms.map(r=>{
     const el=button(undefined,()=>navigate(path,r.id),room===r.id?'active':'');
     el.append(group(node('b',r.name||r.code),node('span',r.count+' / '+r.capacity,'tag'+(r.count>1?'':' off'))),

@@ -73,6 +73,60 @@ test('separate route, origins, room list, live edits and disable/rename/delete',
  }finally{await f.close();}
 });
 
+test('400 players per realm: discovery, full server, isolation and seat reuse',async()=>{
+ const f=await start();
+ try{
+   // Keep one 16-seat room open even when the realm reaches 400 players.
+   const rooms=await Promise.all(Array.from({length:200},async(_,i)=>{
+     const host=await f.connect('/ws');
+     host.send('create',{listed:true,capacity:i===0?16:2});
+     const {code}=await host.wait('joined');
+     await host.wait('waiting');
+     return {host,code};
+   }));
+   const probe=await f.connect('/ws');
+   const list=async()=>{
+     probe.send('ping',{list:true,maxSeats:16});
+     return probe.wait('pong');
+   };
+   const before=await list();
+   assert.equal(before.maxPlayers,400);
+   assert.equal(before.maxSeats,16);
+   assert.equal(before.openRooms.length,200);
+   probe.send('create');
+   assert.equal((await probe.wait('error')).reason,'server_full');
+
+   const guests=await Promise.all(rooms.map(async({code})=>{
+     const guest=await f.connect('/ws');
+     guest.send('join',{code,maxSeats:16});
+     await guest.wait('joined');
+     return guest;
+   }));
+   const full=await list();
+   assert.equal(full.players,400);
+   assert.deepEqual(full.openRooms,[]);
+   const [realm]=f.snapshot().servers;
+   assert.equal(realm.online,realm.maxPlayers);
+   assert.equal(realm.rooms.length,realm.maxRooms);
+   const {host,code}=rooms[0];
+   probe.send('join',{code,maxSeats:16});
+   assert.equal((await probe.wait('error')).reason,'server_full');
+
+   f.command({action:'add',settings:settings('/other')});
+   const other=await f.connect('/other/ws');
+   other.send('create');
+   await other.wait('joined');
+   guests[0].ws.close();
+   await host.wait('waiting');
+   const vacant=await list();
+   assert.equal(vacant.players,399);
+   assert.deepEqual(vacant.openRooms.map(r=>r.code),[code]);
+   probe.send('join',{code,maxSeats:16});
+   await probe.wait('joined');
+   assert.deepEqual(f.snapshot().servers.map(s=>s.online),[400,1]);
+ }finally{await f.close();}
+});
+
 test('kick is temporary, bans survive reboot in one realm, stale player actions cannot affect replacements',async()=>{
  const dir=mkdtempSync(resolve('.fleet-test-')),file=resolve(dir,'config.json');
  let f=await start(file);

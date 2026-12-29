@@ -110,14 +110,14 @@ test('Pages origin is exact; compact clients get one map per round, including re
    await assert.rejects(client(base,'https://127.0.0.1:'+app.http.address().port).open,/403/);
    const probe=client(base,origin);await probe.open;
    probe.send({type:'ping'});
-   assert.deepEqual(await probe.wait(is('pong')),{v:1,type:'pong',name:'TankMaze',players:0,rooms:0,maxPlayers:40});
+   assert.deepEqual(await probe.wait(is('pong')),{v:1,type:'pong',name:'TankMaze',players:0,rooms:0,maxPlayers:400});
    const a=client(base,origin),b=client(base,origin);
    await Promise.all([a.open,b.open]);
    a.send({type:'create',compact:true});
    const {code}=await a.wait(is('joined'));
    b.send({type:'join',code});await b.wait(is('joined'));
    probe.send({type:'ping'});
-   assert.deepEqual(await probe.wait(is('pong')),{v:1,type:'pong',name:'TankMaze',players:2,rooms:1,maxPlayers:40});
+   assert.deepEqual(await probe.wait(is('pong')),{v:1,type:'pong',name:'TankMaze',players:2,rooms:1,maxPlayers:400});
    await probe.close();
    assert.ok((await a.wait(state(1))).game.map.walls.length);
    assert.ok((await b.wait(state(1))).game.map.walls.length);

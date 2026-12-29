@@ -1,4 +1,4 @@
-import {MAX_ROOM_PLAYERS} from '../../packages/core/src/index';
+import {MAX_REALM_ROOMS,MAX_ROOM_PLAYERS} from '../../packages/core/src/index';
 type Entry={name:string,url:string};
 type OpenRoom={name:string,code:string,players?:number,capacity?:number};
 type Status={maxSeats?:number,rooms?:OpenRoom[],text:string,name?:string,state:'ok'|'bad'|'pending'};
@@ -52,7 +52,7 @@ function probe(url:string,done:(s:Status)=>void,signal:AbortSignal){
       }
       if(m.v!==1||m.type!=='pong'||![m.players,m.maxPlayers,m.rooms].every(n=>Number.isSafeInteger(n)&&n>=0&&n<100000))throw Error();
       const ms=Math.max(1,Math.round(performance.now()-start));
-      const rooms=m.discovery===true&&Array.isArray(m.openRooms)?m.openRooms.slice(0,20).filter((r:OpenRoom)=>
+      const rooms=m.discovery===true&&Array.isArray(m.openRooms)?m.openRooms.slice(0,MAX_REALM_ROOMS).filter((r:OpenRoom)=>
         r&&typeof r.name==='string'&&typeof r.code==='string'&&/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/.test(r.code)):undefined;
       finish({state:'ok',rooms,maxSeats:m.maxSeats??2,name:typeof m.name==='string'?m.name.slice(0,40):'',text:ms+' ms · '+m.players+'/'+m.maxPlayers+' 人 · '+m.rooms+' 房'});
     }catch{finish({state:'bad',text:'协议不兼容'});}

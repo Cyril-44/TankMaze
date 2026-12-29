@@ -19,7 +19,7 @@ export function openTui(fleet,stop,url){
     const server=view.servers.find(s=>s.path===path);
     if(tty)process.stdout.write('\x1b[2J\x1b[H');
     line('▰  TankMaze    子服控制台     '+new Date().toLocaleTimeString());
-    for(const s of view.servers)line((s===server?'▶ ':'  ')+(s.enabled?'● ':'○ ')+s.path+'  '+s.name+'    '+s.online+' 人 / '+s.rooms.length+' 房');
+    for(const s of view.servers)line((s===server?'▶ ':'  ')+(s.enabled?'● ':'○ ')+s.path+'  '+s.name+'    '+s.online+'/'+s.maxPlayers+' 人  '+s.rooms.length+'/'+s.maxRooms+' 房');
     line('允许来源  '+server.origins.join('  ')+'    公开发现 '+(server.discovery?'开':'关'));
     line('─'.repeat(64));
     for(const r of server.rooms)line((room===r.id?'▶ ':'  ')+r.code+'  '+(r.name||'未命名')+'  '+(r.listed?'公开':'私密')+'  '+r.count+'/'+r.capacity+'  第 '+r.round+' 局  '+r.phase);

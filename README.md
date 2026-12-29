@@ -22,6 +22,8 @@
 
 ## 联机开服
 
+每个子服最多 400 人在线，最多同时开放 200 个房间，每间容纳 2–16 人。不同子服独立计数。实际可流畅对战的人数取决于主机性能、上行带宽和隧道限速。
+
 安装 Node.js 22.18 或更新版本。从 [Releases](https://github.com/wdwsy/TankMaze/releases/latest) 下载 [host.mjs](https://github.com/wdwsy/TankMaze/releases/latest/download/host.mjs) 到可写目录，直接运行即可，无需安装 npm 依赖。
 
 ```sh
