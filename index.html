@@ -25,6 +25,7 @@
     <aside id="comms" aria-label="房间通讯" hidden>
       <button id="open-chat" aria-label="聊天" aria-controls="chat-panel" aria-keyshortcuts="T"><kbd>T</kbd>聊天</button>
       <button id="open-radio" aria-label="无线电" aria-controls="radio-panel" aria-keyshortcuts="B"><kbd>B</kbd>无线电</button>
+      <button id="voice-toggle" aria-keyshortcuts="F8" hidden><kbd>F8</kbd><span id="voice-caption"></span></button>
       <div id="chat-latest" role="status" aria-atomic="true"></div>
       <span id="chat-pending" hidden></span>
       <section id="chat-panel" class="comms-panel" aria-label="房间聊天" hidden>
@@ -49,7 +50,7 @@
   </div>
 </div>
 <section id="scoreboard" aria-label="对局计分板" hidden>
-  <div class="board-heading"><b>计分板</b><span id="board-summary"></span><kbd>Tab</kbd></div>
+  <div class="board-heading"><b>计分板</b><span id="board-summary"></span><span id="voice-help" hidden>点击喇叭静音</span><kbd>Tab</kbd></div>
   <div class="board-columns"><span>玩家</span><span>状态</span><span>击杀</span><span>死亡</span><span>K/D</span><span>得分</span></div>
   <div id="board-rows"></div>
 </section>
@@ -61,7 +62,7 @@
   昵称<input id="home-nick" placeholder="使用默认名" maxlength="12" autocomplete="off" spellcheck="false" enterkeyhint="done">
   <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11 1h2v1h1v1h1v2h-2v2h-2v2H9v2H7v2H5v1H2v-3h1V9h2V7h2V5h2V3h2z"/><path fill="#20353c" d="M9 4h1v1h1v1h1v1h-1V6h-1V5H9zM3 11h1v1h1v1H3z"/></svg>
 </label></nav>
-<div id="foot"><span>TankMaze　v1.1.2</span><span>Esc　游戏菜单</span></div></section>
+<div id="foot"><span>TankMaze　v1.2.0</span><span>Esc　游戏菜单</span></div></section>
 <section id="room-panel" aria-label="多人游戏" hidden>
   <div id="browser-list">
     <header class="browser-head"><div class="wrap">
@@ -69,7 +70,7 @@
       <div class="tools"><button id="quick-connect">直接连接</button><button id="add-server">＋ 添加服务器</button><button id="refresh-servers">刷新列表</button><button id="close-servers">返回</button></div>
     </div></header>
     <div class="tree-scroll"><div class="wrap">
-      <div class="tree-caption"><h3>服务器与房间</h3><span id="summary"></span><label class="nick-field">昵称<input id="nickname" placeholder="可选" maxlength="12" autocomplete="off"></label></div>
+      <div class="tree-caption"><h3>服务器与房间</h3><span id="summary"></span><label class="network-choice" title="语音直连时，对方可能获知你的 IP。取消勾选可完全关闭房间语音。"><input type="checkbox" id="voice-network" checked> 语音直连</label><label class="nick-field">昵称<input id="nickname" placeholder="可选" maxlength="12" autocomplete="off"></label></div>
       <ul id="saved-servers" aria-label="服务器与公开房间"></ul>
     </div></div>
   </div>
@@ -120,7 +121,12 @@
 <section class="card" id="settings" hidden><header><h2>游戏设置</h2><button id="done">完成</button></header>
 <label class="nick-field">玩家昵称<input id="settings-nick" maxlength="12" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="留空使用默认名" aria-describedby="nick-tip"></label>
 <p id="nick-tip">最多 12 个字符，自动保存在此浏览器。</p>
-<div class="pair"><button id="sound">声音：关</button><button id="screen">切换全屏</button></div>
+<div class="pair"><button id="sound">音效：关</button><button id="screen">切换全屏</button></div>
+<div class="voice-heading"><h3>房间语音</h3><span>F8 全静音　Tab 单独静音</span></div>
+<div class="voice-modes" role="group" aria-label="麦克风模式" aria-describedby="voice-tip">
+  <button id="voice-mute">静音</button><button id="voice-hold">按住 V</button><button id="voice-open">常开</button>
+</div>
+<p id="voice-tip" role="status"></p>
 <h3>单人 / 联机</h3>
 <div id="drive-keys" class="keys"><span>进退</span><button id="key-2-0" aria-label="单人联机前进"></button><button id="key-2-1" aria-label="单人联机倒车"></button><span>转向</span><button id="key-2-2" aria-label="单人联机左转"></button><button id="key-2-3" aria-label="单人联机右转"></button><span>开火</span><button id="key-2-4" aria-label="单人联机开火"></button></div>
 <div id="fixed-keys">也可用方向键和 M。联机时按 T 聊天，按 B 打开无线电。</div>

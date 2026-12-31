@@ -411,3 +411,79 @@ test('seeded and legacy peers share a map, late joins get snapshots and recovery
    assert.deepEqual(decodeRoundPacket(await c.wait(start)),final);
  }finally{await app.close();}
 });
+
+test('voice signalling is opt-in, private to two room members and bound to the current seat occupant',async()=>{
+ const app=makeServer({pagesOrigin:'http://127.0.0.1:5173',autoTick:false});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ const clients=Array.from({length:6},()=>client(base));
+ const [a,b,c,other,legacy,replacement]=clients;
+ try{
+   await Promise.all(clients.map(p=>p.open));
+   a.send({type:'create',capacity:4,voice:1});
+   const {code,voice}=await a.wait(is('joined'));
+   assert.equal(voice,1);
+   const join={type:'join',code,maxSeats:16,voice:1};
+   b.send(join);await b.wait(is('joined'));
+   c.send(join);await c.wait(is('joined'));
+   other.send({type:'create',voice:1});
+   const outsider=(await other.wait(is('voiceRoster'))).members[0];
+   legacy.send({...join,voice:undefined});
+   assert.equal((await legacy.wait(is('joined'))).voice,undefined);
+   const [sender,receiver]=(await a.wait(m=>m.type==='voiceRoster'&&m.members.length===3)).members;
+   assert.ok(!sender.ready&&!receiver.ready);
+   const candidate='candidate:42 1 udp 100 192.0.2.1 54321 typ host';
+   const ice={type:'voice',to:receiver.id,kind:'ice',data:candidate};
+   a.send(ice); // Neither peer has enabled a microphone yet.
+   a.send({type:'voiceReady'});
+   await b.wait(m=>m.type==='voiceRoster'&&m.members[0].ready);
+   a.send({...ice,to:outsider.id});
+   a.send({...ice,data:candidate.replace('host','relay')});
+   a.send({...ice,kind:'offer',data:'v=0\r\nm=video 9 RTP/AVP 0\r\n'});
+   const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=x-'+ 'x'.repeat(1200)+'\r\n';
+   a.send({...ice,kind:'offer',data:sdp,from:outsider.id,extra:'ignored'});
+   assert.deepEqual(await b.wait(is('voice')),{v:1,type:'voice',from:sender.id,kind:'offer',data:sdp});
+   b.send({...ice,to:sender.id,kind:'answer',data:sdp});
+   assert.equal((await a.wait(is('voice'))).from,receiver.id);
+   a.send(ice);assert.equal((await b.wait(is('voice'))).data,candidate);
+   a.send({type:'chat',text:'x'.repeat(1050)});
+   assert.equal((await a.wait(is('error'))).reason,'invalid_message');
+   await b.close();
+   await a.wait(m=>m.type==='voiceRoster'&&m.members.length===2&&m.members[1].seat===2);
+   replacement.send(join);
+   const fresh=(await replacement.wait(is('voiceRoster'))).members[1];
+   assert.equal(fresh.seat,receiver.seat);assert.notEqual(fresh.id,receiver.id);
+   a.send(ice);
+   a.send({...ice,to:fresh.id,data:candidate.replace('42','55')});
+   assert.equal((await replacement.wait(is('voice'))).data,candidate.replace('42','55'));
+   for(const p of [legacy,c,other])assert.equal(p.queue.some(is('voice')),false);
+   assert.equal(legacy.queue.some(is('voiceRoster')),false);
+ }finally{await app.close();}
+});
+
+test('a full voice room can exchange 15 offers and trickle ICE without starving game inputs',async()=>{
+ const app=makeServer({pagesOrigin:'http://127.0.0.1:5173',autoTick:false,now:()=>0});
+ await new Promise(r=>app.http.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.http.address().port;
+ const clients=Array.from({length:16},()=>client(base)),[a,...others]=clients;
+ try{
+   await Promise.all(clients.map(p=>p.open));
+   a.send({type:'create',capacity:16,voice:1});
+   const {code}=await a.wait(is('joined'));
+   a.send({type:'voiceReady'});
+   for(const p of others)p.send({type:'join',code,maxSeats:16,voice:1});
+   const {members}=await a.wait(m=>m.type==='voiceRoster'&&m.members.length===16);
+   const data='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=x-'+ 'x'.repeat(1800)+'\r\n';
+   for(const {id:to} of members.slice(1)){
+     a.send({type:'voice',kind:'offer',to,data});
+     for(let i=0;i<12;i++)a.send({type:'voice',kind:'ice',to,data:'candidate:'+i+' 1 udp 42 192.0.2.1 54321 typ host'});
+   }
+   a.send(input(5,1,false));a.send({type:'ping'});await a.wait(is('pong'));
+   for(const p of others){
+     await p.wait(m=>m.kind==='ice'&&m.data.startsWith('candidate:11 '));
+     assert.equal(p.queue.filter(is('voice')).length,12);
+   }
+   assert.equal(a.ws.readyState,WebSocket.OPEN);
+   assert.equal(a.queue.some(is('error')),false);
+ }finally{await app.close();}
+});

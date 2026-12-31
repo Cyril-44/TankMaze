@@ -1,6 +1,7 @@
 import {encodeRoundPacket,SEED_VERSION} from '../packages/core/src/round-packet.ts';
 import { PACKET_VERSION, PacketStream, decodeInputPacket } from '../packages/core/src/packets.ts';
 import { flashStep } from '../packages/core/src/classic-motion.ts';
+import { validSignal } from '../packages/core/src/voice.ts';
 import { cleanChat, validRadio } from '../packages/core/src/comms.ts';
 import { createServer } from 'node:http';
 import { randomInt, randomBytes, createHash } from 'node:crypto';
@@ -50,7 +51,7 @@ const uniqueId=()=>randomBytes(8).toString('hex');
 export function createRealm(config,{autoTick=true,now=()=>performance.now(),selectMap=generateMaze,
   clientIP=req=>req.socket.remoteAddress}={}){
   const rooms=new Map(), sessions=new Map();
-  const wss=new WebSocketServer({noServer:true,maxPayload:1024,perMessageDeflate:false});
+  const wss=new WebSocketServer({noServer:true,maxPayload:16384,perMessageDeflate:false});
   function upgrade(req,socket,head){
     const origin=req.headers.origin;
     if(!config.origins.includes(origin)){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
@@ -126,11 +127,18 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
     });
     roster(r);state(r,true,true);
   }
+  function voiceRoster(r){
+    const peers=r.seats.filter(p=>p?.voice);
+    const members=peers.map(p=>({id:p.voice,seat:p.seat,ready:!!p.voiceReady}));
+    for(const p of peers)send(p.ws,{type:'voiceRoster',members});
+  }
   function enter(s,r,seat,m){
     r.seats[seat]=s;s.room=r;s.seat=seat;s.input=zero();s.compact=m.compact===true;s.mapRound=-1;
     s.chatTimes=[];s.packets=m.packets===PACKET_VERSION;s.resyncAt=-Infinity;
     s.seeded=s.packets&&m.seedVersion===SEED_VERSION&&selectMap===generateMaze;
-    send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length,chat:true,...(s.packets?{packets:PACKET_VERSION}:{})});
+    if(m.voice===1)s.voice=uniqueId();
+    send(s.ws,{type:'joined',code:r.code,seat,capacity:r.seats.length,chat:true,...(s.voice?{voice:1}:{}),...(s.packets?{packets:PACKET_VERSION}:{})});
+    if(s.voice)voiceRoster(r);
     if(!r.game){
       if(count(r)>=2)start(r);
       else waiting(r);
@@ -151,6 +159,7 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
     if(!r)return;
     const i=s.seat;
     r.seats[i]=null;s.room=null;s.input=zero();r.ready.clear();
+    if(s.voice)voiceRoster(r);
     r.score[i]=0;r.stats[i]=null;
     if(!count(r)){rooms.delete(r.code);return;}
     if(count(r)<2){
@@ -173,14 +182,22 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
   const fail=(s,reason)=>send(s.ws,{type:'error',reason});
   function receive(s,data,binary){
     const at=now();
-    if(at-s.rateAt>=1000){s.rateAt=at;s.rate=0;}
-    if(++s.rate>180){s.ws.close(1008,'Message limit');return;}
+    if(at-s.rateAt>=1000){s.rateAt=at;s.rate=0;s.voiceRate=0;s.voiceBytes=0;}
     let m;
     try{
-      if(binary&&!s.packets)return fail(s,'invalid_message');
-      m=binary?{v:V,...decodeInputPacket(data)}:JSON.parse(data.toString());
-    }catch{return fail(s,'invalid_message');}
+      if(!binary)m=JSON.parse(data.toString());
+      else if(s.packets)m={v:V,...decodeInputPacket(data)};
+    }catch{}
+    // A full room can generate 15 simultaneous handshakes on a single socket.
+    // Keep trickled candidates out of the gameplay message budget.
+    if(s.voice&&s.room&&m?.v===V&&m.type==='voice'){
+      if(++s.voiceRate>320){s.ws.close(1008,'Signal limit');return;}
+      s.voiceBytes+=data.length;
+      if(s.voiceBytes>96*1024)return;
+    }else if(++s.rate>180){s.ws.close(1008,'Message limit');return;}
     if(!m||typeof m!=='object'||m.v!==V||typeof m.type!=='string')return fail(s,'invalid_message');
+    // Only WebRTC session descriptions can exceed the normal 1 KiB limit.
+    if(data.length>1024&&m.type!=='voice')return fail(s,'invalid_message');
     if(!s.room&&(m.type==='create'||m.type==='join')){
       s.nick=typeof m.nick==='string'?Array.from(m.nick.replace(/[\p{C}]/gu,'').trim()).slice(0,12).join(''):'';
       s.device=typeof m.device==='string'&&/^[a-f0-9]{32}$/.test(m.device)?m.device:null;
@@ -222,6 +239,22 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
         if(online()>=MAX_REALM_PLAYERS)return fail(s,'server_full');
         if(r.seats.length>2&&(!Number.isInteger(m.maxSeats)||m.maxSeats<r.seats.length))return fail(s,'invalid_message');
         enter(s,r,slot,m);return;
+      }
+      case 'voiceReady':
+        // A one-time announcement, never a per-frame speaking indicator.
+        if(s.room&&s.voice&&!s.voiceReady){
+          s.voiceReady=true;
+          voiceRoster(s.room);
+        }
+        return;
+      case 'voice': {
+        if(!s.room||!s.voice||typeof m.to!=='string'||m.to===s.voice)return;
+        const target=s.room.seats.find(p=>p?.voice===m.to);
+        if(!target||!(s.voiceReady||target.voiceReady))return;
+        if(!validSignal(m))return;
+        if(m.kind!=='ice'&&(s.seat<target.seat)!==(m.kind==='offer'))return;
+        send(target.ws,{type:'voice',from:s.voice,kind:m.kind,data:m.data});
+        return;
       }
       case 'chat':
       case 'radio': {
@@ -275,7 +308,7 @@ export function createRealm(config,{autoTick=true,now=()=>performance.now(),sele
     }
   }
   wss.on('connection',(ws,origin,ip)=>{
-    const s={ws,id:uniqueId(),origin,ip,room:null,seat:-1,input:zero(),alive:true,rate:0,rateAt:now()};
+    const s={ws,id:uniqueId(),origin,ip,room:null,seat:-1,input:zero(),alive:true,rate:0,voiceRate:0,voiceBytes:0,rateAt:now()};
     const timeout=setTimeout(()=>{if(!s.room)ws.terminate();},10000);
     ws.once('close',()=>clearTimeout(timeout));
     sessions.set(ws,s);ws.on('message',(data,binary)=>{if(!s.removed)receive(s,data,binary);});

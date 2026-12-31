@@ -275,3 +275,46 @@ for(const raw of ['example.com/duel','example.com/duel/','https://example.com/du
 for(const raw of ['example.com/a/b','example.com/healthz','example.com/ws/ws','example.com/../ws','example.com/%2Fws','example.com/a?b']){
   assert.throws(()=>parse(raw));
 }
+
+// A failed peer or a late microphone grant must never keep a room alive.
+const voiceBuild=await build({entryPoints:['apps/web/voice.ts'],bundle:true,write:false,format:'cjs'});
+const voiceModule={exports:{}};
+let grant,requests=0,stopped=0,closed=0,configuration;
+globalThis.isSecureContext=true;
+globalThis.AudioContext=class{state='running';async close(){}};
+globalThis.RTCPeerConnection=class{
+  connectionState='failed';
+  constructor(config){configuration=config;}
+  close(){closed++;}
+};
+window.setInterval=(...args)=>schedule(...args).unref();
+Object.defineProperty(globalThis.navigator,'mediaDevices',{value:{
+  getUserMedia(){
+    requests++;
+    return new Promise(resolve=>{grant=()=>resolve({getTracks:()=>[{stop(){stopped++;}}]});});
+  }
+}});
+new Function('module','exports',voiceBuild.outputFiles[0].text)(voiceModule,voiceModule.exports);
+const {voice}=voiceModule.exports;
+const connection={voice(){assert.fail('never signal a microphone grant from another session');}};
+const voiceRoster={v:1,type:'voiceRoster',members:[
+  {seat:0,id:'1111111111111111',ready:true},{seat:1,id:'2222222222222222',ready:false}
+]};
+assert.equal(voice.prepare(),true);
+voice.join(connection,1);voice.receive(voiceRoster);
+assert.equal(requests,0);
+assert.deepEqual(configuration.iceServers,[{urls:'stun:stun.cloudflare.com:3478'}]);
+assert.equal(closed,1);assert.equal(voice.status(0),'failed');
+voice.toggle(0);assert.equal(voice.status(0),'muted');
+voice.toggleAll();voice.toggleAll();assert.equal(voice.status(0),'muted');
+nodes.get('voice-open').onclick();
+assert.equal(requests,1);assert.equal(storage.get('tank-voice-mode-v1'),'open');
+voice.leave();grant();await Promise.resolve();
+assert.equal(stopped,1);
+navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('denied','NotAllowedError');};
+voice.prepare();voice.join(connection,1);voice.receive(voiceRoster);await Promise.resolve();
+assert.equal(voice.status(1),'error');assert.equal(voice.status(0),'failed');
+voice.leave();
+nodes.get('voice-network').checked=false;
+assert.equal(voice.prepare(),false);
+console.log('Voice controls passed including STUN-only setup, connection failure, denial, privacy and late grants.');

@@ -1,4 +1,5 @@
 import {driveControls} from './controls';
+import {voice} from './voice';
 import {roomComms} from './comms';
 import {colors,shades,names,hideBoard,updateBoard,tint} from './scoreboard';
 import {serverPicker} from './servers';
@@ -146,7 +147,7 @@ function bindNickname(){
   return ()=>name;
 }
 const focusArena=()=>document.querySelector('canvas')?.focus({preventScroll:true});
-function stopDriving(){controls.reset();sendLocalInput(performance.now(),true);}
+function stopDriving(){voice.hold(false);controls.reset();sendLocalInput(performance.now(),true);}
 let radioAudio:AudioContext|undefined;
 function radioTone(){
   if(muted||document.hidden||typeof AudioContext==='undefined')return;
@@ -161,7 +162,7 @@ function radioTone(){
 }
 const comms=roomComms(stopDriving,focusArena,radioTone);
 function setView(next:View){
-  comms.close(false);hideBoard();view=next;
+  voice.hold(false);comms.close(false);hideBoard();view=next;
   $('#game').dataset.view=view;
   $('#home').hidden=view!=='home';
   $('#settings').hidden=view!=='settings'&&view!=='pausedSettings';
@@ -210,7 +211,7 @@ function lobbyButtons(){
   $('#play-mode').textContent=mySeat!==null?'多人联机 · '+(mySeat+1)+'P':solo?'单人陪练':'本地双人';
 }
 function leaveOnline(){
-  comms.connect(null);
+  voice.leave();comms.connect(null);
   if(suspendedGame){
     gameState=suspendedGame;round=suspendedRound;roundPause=suspendedPause;marks.length=0;suspendedGame=null;
   }
@@ -218,6 +219,7 @@ function leaveOnline(){
   down.clear(); clock.reset(); ui();lobbyButtons();setView('rooms');servers.browse();
 }
 function netMessage(m:HostMessage){
+  if(m.type==='voice'||m.type==='voiceRoster'){voice.receive(m);return;}
   if(m.type==='chat'||m.type==='radio'){
     if(roster[m.seat])comms.receive(m,playerName(m.seat));
     return;
@@ -233,6 +235,7 @@ function netMessage(m:HostMessage){
   if(m.type==='joined'){
     suspendedGame=gameState;suspendedRound=round;suspendedPause=roundPause;
     comms.connect(m.chat?link:null);
+    voice.join(m.voice===1?link:null,m.seat);
     roomCode=m.code;mySeat=m.seat;remoteWaiting=true;marks.length=0;controls.reset();clock.reset();lobbyButtons();ui();
     status('你是 '+names[m.seat]+'。把邀请码发给好友。');return;
   }
@@ -273,8 +276,8 @@ function openRoom(create:boolean){
     ()=>{if(link===current){
       const joined=mySeat!==null;leaveOnline();
       status(joined?'连接已断开，请重新加入房间。':'连接失败或超时，请检查地址、服务器状态和允许的前端来源。');
-    }});
-  }catch{status('浏览器无法连接该地址，请检查协议和端口。');return;}
+    }},voice.prepare());
+  }catch{voice.leave();status('浏览器无法连接该地址，请检查协议和端口。');return;}
   listed.checked=false;$('#room-name').hidden=true;
   servers.stop();link=current;lobbyButtons();
 }
@@ -288,6 +291,11 @@ function sendLocalInput(now:number,force=false){
 function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String(debug));$('#telemetry').hidden=!debug;}
 window.addEventListener('keydown',e=>{
   if($<HTMLDialogElement>('#servers').open||$<HTMLDialogElement>('#room-actions').open)return;
+  if(mySeat!==null&&e.code==='F8'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+    e.preventDefault();
+    if(!e.repeat)voice.toggleAll();
+    return;
+  }
   if(view==='play'&&mySeat!==null&&comms.key(e))return;
   if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||controls.rebind(e))return;
   if(e.code==='Escape'){
@@ -309,6 +317,10 @@ window.addEventListener('keydown',e=>{
     return;
   }
   if(view!=='play')return;
+  if(mySeat!==null&&e.code==='KeyV'){
+    e.preventDefault();if(!e.repeat)voice.hold(true);
+    return;
+  }
   if(e.code==='Tab'){
     e.preventDefault();
     if(!e.repeat)updateBoard(gameState,roster,mySeat,playerName,true);
@@ -326,6 +338,7 @@ window.addEventListener('keydown',e=>{
   if(playable&&!e.repeat){down.add(e.code);sendLocalInput(performance.now());}
 });
 window.addEventListener('keyup',e=>{
+  if(e.code==='KeyV')voice.hold(false);
   comms.release(e.code);
   if(e.code==='Tab')hideBoard();
   if(down.delete(e.code))sendLocalInput(performance.now());
@@ -418,7 +431,7 @@ $('#sound').onclick=()=>{
   muted=!muted;
   if(muted)for(const pool of soundPool.values())for(const clip of pool)clip.pause();
   else sfx({kind:'sound',sound:'pickup'});
-  $('#sound').textContent=muted?'声音：关':'声音：开';
+  $('#sound').textContent=muted?'音效：关':'音效：开';
   $('#sound').setAttribute('aria-pressed',String(!muted));
 };
 function sfx(e:GameEvent){
@@ -662,6 +675,12 @@ class Arena extends Phaser.Scene{
         // Mark the local tank without changing its pose or collision geometry.
         a.fillStyle(0x14242a).fillTriangle(p.x-7,p.y-30,p.x+7,p.y-30,p.x,p.y-20);
         a.fillStyle(0xffffff).fillTriangle(p.x-4,p.y-29,p.x+4,p.y-29,p.x,p.y-23);
+      }
+      if(mySeat!==null&&voice.speaking(p.id)){
+        const x=Math.min(w-10,Math.max(10,p.x+(p.id===mySeat&&g.tanks.length>2?17:0)));
+        const y=Math.max(7,p.y-28);
+        a.fillStyle(0x10262c,.94).fillRect(x-9,y-7,18,14).fillTriangle(x-3,y+7,x+3,y+7,x,y+10);
+        a.fillStyle(0x86ffbd).fillRect(x-6,y-2,2,4).fillRect(x-1,y-5,2,10).fillRect(x+4,y-3,2,6);
       }
       if(debug){
         for(const part of g.map.classic?[CLASSIC_BODY]:TANK_SOLID)a.lineStyle(1,0xfff4ae,1).strokePoints(tankCorners(p,part),true);

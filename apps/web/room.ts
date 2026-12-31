@@ -1,12 +1,14 @@
 import {decodeRoundPacket,ROUND_PACKET,SEED_VERSION} from '../../packages/core/src/round-packet';
 import {PACKET_VERSION,PacketPlayer,encodeInputPacket,type SnapshotPacket,type ResyncPacket} from '../../packages/core/src/packets';
+import {validSignal,type VoiceMessage,type VoiceRequest} from '../../packages/core/src/voice';
 import {cleanChat,validRadio} from '../../packages/core/src/comms';
 import {MAX_ROOM_PLAYERS,type Game,type Input,type MapData} from '../../packages/core/src/index';
 export type Roster=({nick:string;playing:boolean}|null)[];
 export type RoomPost={v:1;seat:number}&({type:'chat';text:string}|{type:'radio';id:number});
 export type HostMessage =
+  | VoiceMessage
   | RoomPost
-  | {v:1;type:'joined';code:string;seat:number;capacity?:number;chat?:boolean}
+  | {v:1;type:'joined';code:string;seat:number;capacity?:number;chat?:boolean;voice?:number}
   | {v:1;type:'waiting';capacity?:number}
   | {v:1;type:'roster';players:Roster}
   | {v:1;type:'state';game:Game;round:number;ready:number}
@@ -39,12 +41,12 @@ export class RoomLink {
   private repairs=0;
   private map:MapData|null=null;
   private round=-1;
-  constructor(url:string,action:Lobby,onMessage:(m:HostMessage)=>void,onClose:()=>void){
+  constructor(url:string,action:Lobby,onMessage:(m:HostMessage)=>void,onClose:()=>void,voice=false){
     this.ws=new WebSocket(url);
     this.ws.binaryType='arraybuffer';
     const timeout=setTimeout(()=>{this.ws.close();onClose();},8000);
     this.ws.addEventListener('close',()=>clearTimeout(timeout));
-    this.ws.addEventListener('open',()=>this.send({...action,device:deviceId(url),maxSeats:MAX_ROOM_PLAYERS,compact:true,packets:PACKET_VERSION,seedVersion:SEED_VERSION}));
+    this.ws.addEventListener('open',()=>this.send({...action,...(voice?{voice:1}:{}),device:deviceId(url),maxSeats:MAX_ROOM_PLAYERS,compact:true,packets:PACKET_VERSION,seedVersion:SEED_VERSION}));
     this.ws.addEventListener('message',e=>{
       this.rx+=e.data instanceof ArrayBuffer?e.data.byteLength:e.data.length;
       if(e.data instanceof ArrayBuffer){
@@ -96,6 +98,14 @@ export class RoomLink {
             const text=cleanChat(m.text);
             if(text)onMessage({...m,text});
           }else if(validRadio(m.id))onMessage(m);
+        }else if(m.type==='voiceRoster'){
+          if(Array.isArray(m.members)&&m.members.length<=MAX_ROOM_PLAYERS&&m.members.every(p=>p&&
+            typeof p.id==='string'&&/^[a-f0-9]{16}$/.test(p.id)&&typeof p.ready==='boolean'&&
+            Number.isInteger(p.seat)&&p.seat>=0&&p.seat<MAX_ROOM_PLAYERS)
+            &&new Set(m.members.map(p=>p.id)).size===m.members.length
+            &&new Set(m.members.map(p=>p.seat)).size===m.members.length)onMessage(m);
+        }else if(m.type==='voice'){
+          if(typeof m.from==='string'&&validSignal(m))onMessage(m);
         }else if(m.type==='roster'){
           if(Array.isArray(m.players)&&m.players.length<=MAX_ROOM_PLAYERS&&
             m.players.every(p=>p===null||typeof p.nick==='string'&&typeof p.playing==='boolean'))onMessage(m);
@@ -123,6 +133,7 @@ export class RoomLink {
     else this.send({type:'input',seq:++this.seq,...inputs});
   }
   chat(text:string){this.send({type:'chat',text});}
+  voice(m:VoiceRequest){this.send(m);}
   radio(id:number){this.send({type:'radio',id});}
   ready(){this.send({type:'ready'});}
   close(){this.ws.close();}

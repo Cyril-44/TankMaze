@@ -6,11 +6,16 @@ const labels:Record<string,string>={ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←
 const fmt=(code:string)=>labels[code]??code.replace('Key','').replace('Digit','');
 const reserved=(code:string,online:boolean)=>!code||['KeyR','Backquote','Escape','Unidentified','Tab'].includes(code)
   ||/^(Shift|Alt|Meta|Control|CapsLock|F\d+$)/.test(code)
-  ||online&&(['KeyT','KeyB',...arrows].includes(code)||/^(Digit|Numpad)[0-9]$/.test(code));
+  ||online&&(['KeyT','KeyB','KeyV',...arrows].includes(code)||/^(Digit|Numpad)[0-9]$/.test(code));
 
 function load(key:string,fallback:string[][],online:boolean){
   try{
     const saved=JSON.parse(localStorage.getItem(key)??'null');
+    // V used to be available for driving. Keep the other custom bindings.
+    if(online&&Array.isArray(saved?.[0])&&saved[0].includes('KeyV')){
+      const row=saved[0];
+      row[row.indexOf('KeyV')]=fallback[0].find(k=>!row.includes(k));
+    }
     if(Array.isArray(saved)&&saved.length===fallback.length&&saved.every(row=>Array.isArray(row)
       &&row.length===5&&row.every(k=>typeof k==='string'&&!reserved(k,online)))
       &&new Set(saved.flat()).size===saved.length*5)return saved as string[][];
