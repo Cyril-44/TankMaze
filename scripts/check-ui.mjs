@@ -311,7 +311,9 @@ const voiceRoster={v:1,type:'voiceRoster',members:[
 assert.equal(voice.prepare(),true);
 voice.join(connection,1);voice.receive(voiceRoster);
 assert.equal(requests,0);
-assert.deepEqual(configuration.iceServers,[{urls:'stun:stun.cloudflare.com:3478'}]);
+assert.deepEqual(configuration.iceServers,[
+  {urls:['stun:stun.miwifi.com:3478','stun:stun.chat.bilibili.com:3478']}
+],'room voice uses only the two domestic STUN endpoints');
 assert.equal(voice.connectionState(1),'self');
 assert.equal(voice.connectionState(2),'absent');
 assert.equal(voice.connectionState(0),'connecting');

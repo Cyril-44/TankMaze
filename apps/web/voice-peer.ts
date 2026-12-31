@@ -14,7 +14,9 @@ export class VoicePeer {
   private closed=false;
   speaking=false;
   constructor(ctx:AudioContext,private offerer:boolean,private send:(packet:Signal)=>void){
-    const pc=this.pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]});
+    const pc=this.pc=new RTCPeerConnection({
+      iceServers:[{urls:['stun:stun.miwifi.com:3478','stun:stun.chat.bilibili.com:3478']}]
+    });
     pc.onicecandidate=({candidate})=>{
       if(!candidate||this.closed)return;
       const packet={kind:'ice',data:candidate.candidate} as const;
