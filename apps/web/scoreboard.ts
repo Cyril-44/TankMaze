@@ -10,10 +10,24 @@ export const tint=(i:number)=>'#'+colors[i].toString(16).padStart(6,'0');
 const board=document.querySelector<HTMLElement>('#scoreboard')!;
 const rows=document.querySelector<HTMLElement>('#board-rows')!;
 const icons=new Map<number,HTMLButtonElement>();
+const links=new Map<number,HTMLElement>();
+const linkLabels={
+  self:'本机',disabled:'已关闭',unavailable:'不可用',absent:'未加入',idle:'未建连',
+  connecting:'连接中',connected:'已连通',disconnected:'已中断',failed:'失败'
+};
 const voiceLabels={
   speaking:'正在说话',mute:'仅收听',open:'常开',hold:'按住 V 说话',muted:'已单独静音',deaf:'已全静音',
-  failed:'语音直连失败，请重新进房',connecting:'正在连接',connected:'可收听',idle:'安静',absent:'未加入语音',error:'麦克风不可用'
+  failed:'语音直连失败，请重新进房',connecting:'正在连接',disconnected:'语音暂时中断',connected:'可收听',idle:'安静',absent:'未加入语音',error:'麦克风不可用'
 };
+export function refreshLinks(){
+  if(board.hidden)return;
+  for(const [seat,cell] of links){
+    const state=voice.connectionState(seat);
+    if(cell.dataset.state===state)continue;
+    cell.dataset.state=state;
+    cell.textContent=linkLabels[state];
+  }
+}
 function refreshVoice(){
   for(const [seat,button] of icons){
     const state=voice.status(seat);
@@ -38,7 +52,7 @@ function speaker(id:number,nick:string,self:boolean){
 }
 let last='';
 export function hideBoard(){board.hidden=true;}
-export function updateBoard(game:Game,roster:Roster,me:number|null,name:(id:number)=>string,show=false){
+export function updateBoard(game:Game,roster:Roster,me:number|null,name:(id:number)=>string,debug:boolean,show=false){
   if(show)board.hidden=false;
   if(board.hidden)return;
   const entries=game.tanks.filter(t=>!roster.length||roster[t.id]).map(t=>({
@@ -46,9 +60,12 @@ export function updateBoard(game:Game,roster:Roster,me:number|null,name:(id:numb
     id:t.id,score:game.score[t.id],nick:name(t.id),self:me===t.id,
     status:roster[t.id]?.playing===false?'候场':t.alive?'存活':'出局'
   })).sort((a,b)=>b.score-a.score||a.id-b.id);
-  const key=JSON.stringify([voice.enabled,entries]);
+  const p2p=debug&&me!==null;
+  const key=JSON.stringify([voice.enabled,p2p,entries]);
   if(last===key)return refreshVoice();
-  icons.clear();
+  icons.clear();links.clear();
+  board.dataset.p2p=String(p2p);
+  document.querySelector<HTMLElement>('#board-p2p')!.hidden=!p2p;
   board.dataset.voice=String(voice.enabled);
   document.querySelector<HTMLElement>('#voice-help')!.hidden=!voice.enabled;
   last=key;
@@ -58,11 +75,12 @@ export function updateBoard(game:Game,roster:Roster,me:number|null,name:(id:numb
     const row=document.createElement('div');
     row.className='board-row';row.dataset.self=String(e.self);
     row.style.setProperty('--tank',tint(e.id));
-    row.innerHTML='<svg viewBox="0 0 24 15" aria-hidden="true"><use href="#hud-tank"/></svg><span class="seat"></span><b dir="auto"></b><small></small><span class="life"></span><span class="kills"></span><span class="deaths"></span><span class="ratio"></span><strong></strong>';
+    row.innerHTML='<svg viewBox="0 0 24 15" aria-hidden="true"><use href="#hud-tank"/></svg><span class="seat"></span><b dir="auto"></b><small></small>'+(p2p?'<span class="p2p"></span>':'')+'<span class="life"></span><span class="kills"></span><span class="deaths"></span><span class="ratio"></span><strong></strong>';
     row.querySelector('.seat')!.textContent=(e.id+1)+'P';
     row.querySelector('b')!.textContent=e.nick+(voice.enabled&&e.self?' (你)':'');
     if(voice.enabled)row.querySelector('small')!.replaceWith(speaker(e.id,e.nick,e.self));
     else row.querySelector('small')!.textContent=e.self?'你':'';
+    if(p2p)links.set(e.id,row.querySelector<HTMLElement>('.p2p')!);
     row.querySelector('.life')!.textContent=e.status;
     row.querySelector('.kills')!.textContent=e.known?String(e.kills):'—';
     row.querySelector('.deaths')!.textContent=e.known?String(e.deaths):'—';
@@ -70,5 +88,5 @@ export function updateBoard(game:Game,roster:Roster,me:number|null,name:(id:numb
     row.querySelector('strong')!.textContent=String(e.score);
     return row;
   }));
-  refreshVoice();
+  refreshLinks();refreshVoice();
 }

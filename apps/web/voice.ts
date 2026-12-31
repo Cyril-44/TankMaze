@@ -116,6 +116,11 @@ function roomVoice(){
     if(!active){clearInterval(timer);timer=0;}
     void syncMic();
   }
+  function peerState(seat:number){
+    const listener=listeners.get(seat);
+    if(!listener)return 'absent';
+    return listener.failed?'failed':listener.peer?.status??'idle';
+  }
   function toggleAll(){
     if(!link)return;
     resume();deaf=!deaf;held=false;sample();
@@ -155,6 +160,13 @@ function roomVoice(){
     },
     get enabled(){return !!link;},
     speaking(seat:number){return seat===me?localSpeaking:!!listeners.get(seat)?.peer?.speaking;},
+    // Muting audio and talking do not change the underlying WebRTC link.
+    connectionState(seat:number){
+      if(seat===me)return 'self';
+      if(!network.checked)return 'disabled';
+      if(!link)return 'unavailable';
+      return peerState(seat);
+    },
     status(seat:number){
       const l=listeners.get(seat);
       if(seat!==me&&!l)return 'absent';
@@ -162,7 +174,7 @@ function roomVoice(){
       if(deaf)return 'deaf';
       if(this.speaking(seat))return 'speaking';
       if(seat===me)return issue?'error':mode;
-      return l?.failed?'failed':l?.peer?.status??'idle';
+      return peerState(seat);
     }
   };
 }

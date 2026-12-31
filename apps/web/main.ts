@@ -1,7 +1,7 @@
 import {driveControls} from './controls';
 import {voice} from './voice';
 import {roomComms} from './comms';
-import {colors,shades,names,hideBoard,updateBoard,tint} from './scoreboard';
+import {colors,shades,names,hideBoard,updateBoard,refreshLinks,tint} from './scoreboard';
 import {serverPicker} from './servers';
 import {PracticeBot} from '../../packages/core/src/bot';
 import {TANK_HULL,TANK_TREADS,TANK_SOLID,tankCorners} from '../../packages/core/src/tank-shape';
@@ -57,6 +57,9 @@ const matchText=()=>{
 function updateMatchState(){
   const node=$('#match-state'), text=matchText(); if(node.textContent!==text)node.textContent=text;
 }
+function refreshBoard(show=false){
+  updateBoard(gameState,roster,mySeat,playerName,debug,show);
+}
 const ui=()=>{
   const ffa=isFFA(),self=ffa?mySeat!:0;
   $('#hud-right').hidden=$('#pause-right').hidden=ffa;
@@ -78,7 +81,7 @@ const ui=()=>{
       if(node.textContent!==value)node.textContent=value;
     }
   }
-  updateBoard(gameState,roster,mySeat,playerName);
+  refreshBoard();
   const r=gameState.result,f=r==='draw'?'平局':r===null?'交战中':winner(r);
   const left=Math.max(0,Math.ceil((FFA_TICKS-gameState.tick)/HZ));
   const roundText='ROUND '+String(round).padStart(2,'0')+(ffa?' · '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):'');
@@ -288,7 +291,10 @@ function sendLocalInput(now:number,force=false){
   const key=[cmd.throttle,cmd.turn,cmd.fire].join('/');
   if(force||key!==lastInput||((cmd.throttle||cmd.turn||cmd.fire)&&now-sendAt>=150)){link.input(cmd);lastInput=key;sendAt=now;}
 }
-function flipDebug(){debug=!debug;$('#debug').setAttribute('aria-pressed',String(debug));$('#telemetry').hidden=!debug;}
+function flipDebug(){
+  debug=!debug;$('#debug').setAttribute('aria-pressed',String(debug));$('#telemetry').hidden=!debug;
+  refreshBoard();
+}
 window.addEventListener('keydown',e=>{
   if($<HTMLDialogElement>('#servers').open||$<HTMLDialogElement>('#room-actions').open)return;
   if(mySeat!==null&&e.code==='F8'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
@@ -323,7 +329,7 @@ window.addEventListener('keydown',e=>{
   }
   if(e.code==='Tab'){
     e.preventDefault();
-    if(!e.repeat)updateBoard(gameState,roster,mySeat,playerName,true);
+    if(!e.repeat)refreshBoard(true);
     return;
   }
   if(e.target instanceof HTMLButtonElement&&(e.code==='Enter'||e.code==='Space'))return;
@@ -763,11 +769,13 @@ class Arena extends Phaser.Scene{
         for(const e of gameState.events){effect(e);if(e.kind==='round')ui();}
         if(gameState.settleAt!==null)updateMatchState();
         refreshWeapons();
-        if(!$('#scoreboard').hidden)updateBoard(gameState,roster,mySeat,playerName);
+        if(!$('#scoreboard').hidden)refreshBoard();
       }
     });
     sendLocalInput(performance.now());
     if(debug){
+      // The P2P connection can change even when gameplay packets stop.
+      if(link)refreshLinks();
       const details=link?link.diagnostics():'seed '+(gameState.map as {seed?:number}).seed;
       const positions=gameState.tanks.filter(t=>!link||t.id===mySeat).map(t=>t.x.toFixed(0)+','+t.y.toFixed(0));
       $('#telemetry').textContent=details+'  /  tick '+gameState.tick+'  /  '+gameState.balls.length+' 发  /  '+positions.join('  ·  ');

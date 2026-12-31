@@ -69,7 +69,10 @@ export class VoicePeer {
     this.speaking=this.audio?.update(listen&&state==='connected',now)??false;
   }
   get status(){
-    return this.closed?'failed':this.pc.connectionState==='connected'?'connected':'connecting';
+    const {connectionState:state,iceConnectionState:ice}=this.pc;
+    if(this.closed||state==='failed'||state==='closed'||ice==='failed'||ice==='closed')return 'failed';
+    if(state==='disconnected'||ice==='disconnected')return 'disconnected';
+    return state==='connected'?'connected':'connecting';
   }
   close(){
     if(this.closed)return;
